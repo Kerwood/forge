@@ -1,0 +1,33 @@
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxMachineTemplate
+metadata:
+  name: homelab-1-worker
+spec:
+  template:
+    spec:
+      sourceNode: proxmox
+      templateID: 112
+      full: true
+      storage: local-zfs
+      format: raw
+      numSockets: 1
+      numCores: 2
+      memoryMiB: 4096
+      disks:
+        bootVolume:
+          disk: scsi0
+          sizeGb: 10
+      network:
+        networkDevices:
+          - name: net0
+            bridge: vmbr0
+            model: virtio
+            vlan: 30
+            defaultIPv4: true
+      tags:
+        - worker
+        - talos
+      checks:
+        skipCloudInitStatus: true
+      metadataSettings:
+        providerIDInjection: true

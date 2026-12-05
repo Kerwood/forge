@@ -1,0 +1,51 @@
+apiVersion: controlplane.cluster.x-k8s.io/v1alpha3
+kind: TalosControlPlane
+metadata:
+  name: homelab-1-controlplane
+spec:
+  version: v1.36.7
+  replicas: 1
+  infrastructureTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+    kind: ProxmoxMachineTemplate
+    name: homelab-1-controlplane
+  controlPlaneConfig:
+    controlplane:
+      generateType: controlplane
+      talosVersion: v1.14.7
+      strategicPatches:
+        - |
+          cluster:
+            externalCloudProvider:
+              enabled: true
+              manifests:
+                - https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml
+          ---
+          apiVersion: v1alpha1
+          kind: KubeTalosAPIAccessConfig
+          allowedRoles:
+            - os:reader
+          allowedKubernetesNamespaces:
+            - kube-system
+          ---
+          apiVersion: v1alpha1
+          kind: UnattendedInstallConfig
+          installer:
+            image: factory.talos.dev/nocloud-installer/ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515:v1.14.7
+          provisioning:
+            diskSelector:
+              match: disk.dev_path == "/dev/sda"
+          ---
+          apiVersion: v1alpha1
+          kind: Layer2VIPConfig
+          name: 10.5.30.17
+          link: eth0
+          ---
+          # No Flannel and no kube-proxy, Cilium replaces both.
+          apiVersion: v1alpha1
+          kind: KubeFlannelCNIConfig
+          $patch: delete
+          ---
+          apiVersion: v1alpha1
+          kind: KubeProxyConfig
+          enabled: false

@@ -1,0 +1,162 @@
+package views
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/kerwood/capi-console/internal/kube"
+)
+
+// ClustersPage is the cluster list. The table, or the empty state, is
+// replaced on every "clusters" event from the /events stream.
+templ ClustersPage(clusters []kube.ClusterView, usage kube.SlotUsage) {
+	@Layout("Clusters") {
+		<div class="narrow list" hx-ext="sse" sse-connect="/events">
+			<div class="list-header">
+				<hgroup>
+					<h2>Clusters</h2>
+					<p>Talos Kubernetes clusters on Proxmox, managed by Cluster API.</p>
+				</hgroup>
+				<div sse-swap="slots">
+					@SlotCount(usage)
+				</div>
+			</div>
+			<div sse-swap="clusters">
+				@ClusterTable(clusters)
+			</div>
+		</div>
+	}
+}
+
+// SlotCount shows how many clusters can still be created.
+templ SlotCount(u kube.SlotUsage) {
+	<span class={ "badge", slotClass(u) } title="Each cluster takes one slot of the node network.">
+		{ fmt.Sprintf("%d of %d available", u.Free(), u.Total) }
+	</span>
+}
+
+func slotClass(u kube.SlotUsage) string {
+	switch {
+	case u.Free() == 0:
+		return "bad"
+	case u.Free() <= 2:
+		return "warn"
+	default:
+		return "deleting"
+	}
+}
+
+templ ClusterTable(clusters []kube.ClusterView) {
+	if len(clusters) == 0 {
+		<div class="empty">
+			<span class="badge deleting">No clusters</span>
+		</div>
+	} else {
+		// Fixed column widths, so the columns don't move when a status changes.
+		<table class="striped clusters">
+			<colgroup>
+				<col style="width: 26%"/>
+				<col style="width: 12%"/>
+				<col style="width: 11%"/>
+				<col style="width: 8%"/>
+				<col style="width: 8%"/>
+				<col style="width: 11%"/>
+				<col style="width: 11%"/>
+				<col style="width: 6%"/>
+				<col style="width: 7%"/>
+			</colgroup>
+			<thead>
+				<tr>
+					<th>Name</th>
+					<th>Status</th>
+					<th>Control plane</th>
+					<th>Workers</th>
+					<th>Version</th>
+					<th>API endpoint</th>
+					<th>LB pool</th>
+					<th>BGP</th>
+					<th>Age</th>
+				</tr>
+			</thead>
+			<tbody>
+				@ClusterRows(clusters)
+			</tbody>
+		</table>
+	}
+}
+
+templ ClusterRows(clusters []kube.ClusterView) {
+	for _, c := range clusters {
+		<tr>
+			<td><a href={ templ.SafeURL(clusterURL(c.Name)) }>{ c.Name }</a></td>
+			<td>@StatusBadge(c.Status)</td>
+			<td>{ fmt.Sprintf("%d/%d", c.ControlPlaneReady, c.ControlPlaneDesired) }</td>
+			<td>{ fmt.Sprintf("%d/%d", c.WorkersReady, c.WorkersDesired) }</td>
+			<td>{ orDash(c.Version) }</td>
+			<td>{ orDash(c.Endpoint) }</td>
+			<td>{ orDash(c.LoadBalancer) }</td>
+			<td>
+				if len(c.BGPPeers) > 0 && c.BGPState != kube.RemoteUnavailable {
+					<span class={ "badge", bgpSummaryClass(c) }>{ fmt.Sprintf("%d/%d", c.BGPEstablished(), len(c.BGPPeers)) }</span>
+				} else {
+					–
+				}
+			</td>
+			<td>{ age(c.Created) }</td>
+		</tr>
+	}
+}
+
+templ StatusBadge(s kube.Status) {
+	<span class={ "badge", statusClass(s) }>
+		if s != kube.StatusReady && s != kube.StatusDegraded {
+			<span class="spinner" aria-hidden="true"></span>
+		}
+		{ string(s) }
+	</span>
+}
+
+func bgpSummaryClass(c kube.ClusterView) string {
+	if c.BGPEstablished() == len(c.BGPPeers) {
+		return "ok"
+	}
+	return "warn"
+}
+
+func clusterURL(name string) string {
+	return "/clusters/" + name
+}
+
+func statusClass(s kube.Status) string {
+	switch s {
+	case kube.StatusReady:
+		return "ok"
+	case kube.StatusDegraded:
+		return "bad"
+	case kube.StatusDeleting:
+		return "deleting"
+	default:
+		return "busy"
+	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "–"
+	}
+	return s
+}
+
+func age(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}

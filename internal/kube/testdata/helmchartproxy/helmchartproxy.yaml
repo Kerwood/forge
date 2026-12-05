@@ -1,0 +1,39 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: cilium
+  # No namespace: it must be deployed in the namespace of the Clusters,
+  # since the selector only matches Clusters there.
+spec:
+  # Installs Cilium on every Cluster in this namespace with this label.
+  clusterSelector:
+    matchLabels:
+      cni: cilium
+  repoURL: https://kerwood.github.io/helm-charts
+  chartName: capi-cilium
+  releaseName: cilium
+  namespace: kube-system
+  # Change this to upgrade Cilium on every matching cluster.
+  version: 1.0.1
+  options:
+    wait: true
+    timeout: 10m
+  # Go template, rendered per cluster before it is passed to Helm as values.
+  valuesTemplate: |
+    # Every LoadBalancer Service gets an IP from this pool.
+    loadBalancerIPPools:
+      - name: lb-pool
+        cidrs:
+          - {{ index .Cluster.metadata.annotations "capi-console/lb-cidr" }}
+
+    bgp:
+      localASN: 64513 # The cluster's AS
+      peers:
+        - name: router
+          address: 10.5.30.1
+          asn: 64512 # The router's AS
+      # Must match the timers on the router.
+      timers:
+        connectRetryTimeSeconds: 5
+        holdTimeSeconds: 9
+        keepAliveTimeSeconds: 3

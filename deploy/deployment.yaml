@@ -1,0 +1,88 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: capi-console
+---
+# Every cluster the console creates lives here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clusters
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: capi-console
+  namespace: capi-console
+data:
+  # Overrides the built-in defaults, see internal/config/config.go.
+  config.yaml: |
+    namespace: clusters
+    kubernetes:
+      versions:
+        - v1.36.7
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: capi-console
+  namespace: capi-console
+spec:
+  # One replica. More would work, but each one watches the CAPI resources on
+  # its own, and an event stream only gets updates from the replica it is on.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: capi-console
+  template:
+    metadata:
+      labels:
+        app: capi-console
+    spec:
+      serviceAccountName: capi-console
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: capi-console
+          image: ghcr.io/kerwood/capi-console:latest
+          args: ["-config", "/etc/capi-console/config.yaml"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/capi-console
+      volumes:
+        - name: config
+          configMap:
+            name: capi-console
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: capi-console
+  namespace: capi-console
+spec:
+  selector:
+    app: capi-console
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

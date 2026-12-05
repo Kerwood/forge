@@ -1,0 +1,47 @@
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxMachineTemplate
+metadata:
+  name: homelab-1-controlplane
+spec:
+  template:
+    spec:
+      # The VM ID of the template, and the Proxmox node it lives on.
+      sourceNode: proxmox
+      templateID: 112
+      # A full clone doesn't depend on the template, unlike a linked clone.
+      full: true
+      # The storage the disk of the clone goes on. ZFS only stores raw disks.
+      storage: local-zfs
+      format: raw
+      numSockets: 1
+      numCores: 2
+      memoryMiB: 2048
+      disks:
+        bootVolume:
+          disk: scsi0
+          # The disk of the clone is grown to this size, so it can't be
+          # smaller than the template disk.
+          sizeGb: 10
+      network:
+        networkDevices:
+          - name: net0
+            bridge: vmbr0
+            model: virtio
+            # The node network is VLAN 30 in my setup. Leave it out if the
+            # nodes are on the untagged network of the bridge.
+            vlan: 30
+            defaultIPv4: true
+      # Tags are added to the VM in Proxmox. They also work around a quirk in
+      # the Proxmox provider v0.9, where a clone that already matches the spec
+      # gets stuck in Cloning, since there is no config change to move it along.
+      tags:
+        - controlplane
+        - talos
+      # The Proxmox provider normally runs "cloud-init status" through the guest
+      # agent to see when the VM is ready. Talos doesn't have cloud-init, so it
+      # would never pass.
+      checks:
+        skipCloudInitStatus: true
+      # Writes the provider ID of the VM into the nocloud metadata. More on that below.
+      metadataSettings:
+        providerIDInjection: true

@@ -1,0 +1,113 @@
+/* Small additions to Pico CSS. */
+
+/* A denser, console-like scale. Pico grows the root font size up to 131% on
+   wide screens, this keeps it fixed. Everything sized in rem follows it. */
+:root {
+  --pico-font-size: 87.5%;
+  --pico-line-height: 1.4;
+  --pico-spacing: 0.75rem;
+  --pico-typography-spacing-vertical: 0.75rem;
+  --pico-form-element-spacing-vertical: 0.45rem;
+  --pico-form-element-spacing-horizontal: 0.7rem;
+  --pico-nav-element-spacing-vertical: 0.6rem;
+}
+h1 { --pico-font-size: 1.6rem; }
+h2 { --pico-font-size: 1.4rem; }
+h3 { --pico-font-size: 1.15rem; }
+h4 { --pico-font-size: 1rem; }
+th, td { padding: 0.45rem 0.6rem; }
+label, input, select { margin-bottom: 0.5rem; }
+
+/* Top banner. */
+.topbar {
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  margin-bottom: 2.5rem;
+}
+.topbar nav { padding-block: 0.4rem; }
+.topbar a { color: #e2e8f0; text-decoration: none; }
+.topbar a:hover { color: #fff; }
+.topbar .brand { font-weight: 700; font-size: 1.1rem; letter-spacing: 0.01em; }
+.topbar [role=button] { color: #fff; }
+
+/* Room between a page heading and its subtitle. */
+hgroup > h2 { margin-bottom: 0.5rem; }
+hgroup { margin-bottom: 1.5rem; }
+.muted { color: var(--pico-muted-color); }
+.ok-text { color: #15803d; }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.1em 0.6em;
+  border-radius: 1em;
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.badge.ok { background: #d1f2dd; color: #14532d; }
+.badge.busy { background: #dbeafe; color: #1e3a8a; }
+.badge.bad { background: #fde2e2; color: #7f1d1d; }
+.badge.deleting { background: #f3f4f6; color: #374151; }
+/* The cluster list. The free slot count sits right of the heading. */
+.list-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.list-header .badge { font-size: 0.85rem; }
+
+/* The cluster list. */
+table.clusters { table-layout: fixed; }
+table.clusters td { overflow-wrap: anywhere; }
+table.clusters th { white-space: nowrap; }
+
+/* The empty cluster list. */
+.empty { display: flex; justify-content: center; padding-block: 8rem; }
+.empty .badge { font-size: 1rem; padding: 0.4em 1.2em; }
+
+.badge.warn { background: #fef3c7; color: #78350f; }
+h3 { margin-top: 1.5rem; }
+
+.spinner {
+  width: 0.8em;
+  height: 0.8em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Cluster name on the left, status badge on the right. */
+.title { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.25rem; }
+.title h2 { --pico-font-size: 1.9rem; margin-bottom: 0; }
+.title .badge { font-size: 0.9rem; }
+.stats article { margin-bottom: 0; }
+.stats header { font-size: 0.85em; }
+.message { padding: 0.75em 1em; }
+.message.bad { border-left: 4px solid #dc2626; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 0.75em; margin-top: 1.5em; }
+.actions > * { width: auto; margin-bottom: 0; }
+button.danger { background: #dc2626; border-color: #dc2626; }
+/* The delete dialog. The block spacing sets the padding of the body, and of
+   the header and footer, which Pico lays out from the same variables. */
+dialog article {
+  max-width: 32rem;
+  --pico-block-spacing-vertical: 1.5rem;
+  --pico-block-spacing-horizontal: 1.75rem;
+  border: 1px solid #cbd5e1;
+}
+dialog header h3 { margin: 0; }
+dialog footer { display: flex; justify-content: flex-end; gap: 0.75rem; }
+dialog footer { align-items: center; }
+dialog footer button[type=button],
+dialog footer button[type=submit] { width: auto; margin: 0; padding: 0.45rem 1rem; }
+
+/* Forms read better narrow and centered than spread over the full container. */
+.narrow { max-width: 46rem; margin-inline: auto; }
+/* Room for the machines table on the cluster page. */
+.narrow.wide { max-width: 64rem; }
+/* The cluster list, with room for 40-character cluster names. */
+.narrow.list { max-width: 80rem; }
+form button[type=submit] { width: auto; padding-inline: 1.5rem; }
+.stats { margin-bottom: 1.5rem; }

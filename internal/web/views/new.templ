@@ -1,0 +1,131 @@
+package views
+
+import (
+	"fmt"
+	"net/netip"
+	"strconv"
+
+	"github.com/kerwood/capi-console/internal/config"
+	"github.com/kerwood/capi-console/internal/kube"
+)
+
+// FormData is the state of the create form, re-rendered with errors on a failed submit.
+type FormData struct {
+	Values map[string]string
+	Errors kube.FormErrors
+	// Error is a problem that isn't tied to one field, like an API error.
+	Error  string
+	Config config.Config
+	Usage  kube.SlotUsage
+}
+
+templ NewClusterPage(f FormData) {
+	@Layout("New cluster") {
+		<section class="narrow">
+			<hgroup>
+				<h2>New cluster</h2>
+				<p>
+					Talos { f.Config.Talos.Version } on Proxmox, with Cilium, BGP and Gateway API.
+					Nodes are on { nodeSubnet(f.Config) }.
+				</p>
+			</hgroup>
+			@NewClusterForm(f)
+		</section>
+	}
+}
+
+// NewClusterForm posts with htmx and swaps itself, so errors show up in place.
+templ NewClusterForm(f FormData) {
+	<form hx-post="/clusters" hx-swap="outerHTML" hx-disabled-elt="find button">
+		if f.Error != "" {
+			<article class="message bad"><small>{ f.Error }</small></article>
+		}
+		<fieldset>
+			@field(f, "name", "Name", "text", "Lowercase letters, digits and dashes. Also prefixes the VM names.", 0, 0)
+			<label>
+				Kubernetes version
+				<select name="kubernetesVersion">
+					for _, v := range f.Config.Kubernetes.Versions {
+						<option value={ v } selected?={ f.Values["kubernetesVersion"] == v }>{ v }</option>
+					}
+				</select>
+			</label>
+		</fieldset>
+		<h4>Nodes</h4>
+		<div class="grid">
+			<label>
+				Control plane nodes
+				<select
+					name="controlPlaneReplicas"
+					hx-get="/clusters/new/workers"
+					hx-trigger="change"
+					hx-target="#workers-field"
+					hx-swap="outerHTML"
+					hx-include="[name=workers]"
+				>
+					<option value="1" selected?={ f.Values["controlPlaneReplicas"] != "3" }>1</option>
+					<option value="3" selected?={ f.Values["controlPlaneReplicas"] == "3" }>3 (highly available)</option>
+				</select>
+			</label>
+			@WorkersField(f)
+		</div>
+		<div class="grid">
+			@field(f, "workerCores", "Worker vCPUs", "number", "", 1, f.Config.Workers.MaxCores)
+			@field(f, "workerMemoryGB", "Worker memory (GB)", "number", "", 1, f.Config.Workers.MaxMemoryMiB/1024)
+			@field(f, "workerDiskGB", "Worker disk (GB)", "number", "", f.Config.Workers.Default.DiskGB, f.Config.Workers.MaxDiskGB)
+		</div>
+		if f.Usage.Full() {
+			<article class="message bad">
+				<small>{ fmt.Sprintf("All %d cluster slots are in use. Delete a cluster to create a new one.", f.Usage.Total) }</small>
+			</article>
+		}
+		<button type="submit" disabled?={ f.Usage.Full() }>Create cluster</button>
+	</form>
+}
+
+// WorkersField is re-rendered when the number of control plane nodes changes,
+// since the control plane takes node IPs from the same slot.
+templ WorkersField(f FormData) {
+	<div id="workers-field">
+		@field(f, "workers", "Workers", "number", fmt.Sprintf("Up to %d with this control plane.", maxWorkers(f)), 0, maxWorkers(f))
+	</div>
+}
+
+// field is a form input. min and max are only set on number inputs, when max > 0.
+templ field(f FormData, name, label, typ, help string, min, max int) {
+	<label>
+		{ label }
+		<input
+			type={ typ }
+			name={ name }
+			value={ f.Values[name] }
+			if max > 0 {
+				min={ strconv.Itoa(min) }
+				max={ strconv.Itoa(max) }
+			}
+			required
+			if f.Errors[name] != "" {
+				aria-invalid="true"
+				aria-describedby={ name + "-help" }
+			}
+		/>
+		if f.Errors[name] != "" {
+			<small id={ name + "-help" }>{ f.Errors[name] }</small>
+		} else if help != "" {
+			<small>{ help }</small>
+		}
+	</label>
+}
+
+func maxWorkers(f FormData) int {
+	cp, _ := strconv.Atoi(f.Values["controlPlaneReplicas"])
+	return kube.MaxWorkers(f.Config, cp)
+}
+
+func nodeSubnet(c config.Config) string {
+	p, err := netip.ParsePrefix(fmt.Sprintf("%s/%d", c.Network.Gateway, c.Network.Prefix))
+	if err != nil {
+		return "?"
+	}
+	return p.Masked().String()
+}

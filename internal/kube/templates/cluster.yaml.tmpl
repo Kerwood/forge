@@ -1,0 +1,200 @@
+{{- /*
+The CAPI resources of one cluster, the same as the homelab-1 files. Rendered
+with a kube.Params, and applied in the clusters namespace. Cilium is installed
+by the shared HelmChartProxy in helmchartproxy.yaml.tmpl.
+*/ -}}
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: {{ .Name }}
+  labels:
+    # Picked up by the shared HelmChartProxy.
+    cni: cilium
+    capi-console/slot: "{{ .Slot.N }}"
+  annotations:
+    # The LoadBalancer pool, read by the shared HelmChartProxy.
+    capi-console/lb-cidr: {{ .Slot.LoadBalancer }}
+spec:
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: TalosControlPlane
+    name: {{ .Name }}-controlplane
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: ProxmoxCluster
+    name: {{ .Name }}
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxCluster
+metadata:
+  name: {{ .Name }}
+spec:
+  allowedNodes:
+    {{- range .Config.Proxmox.AllowedNodes }}
+    - {{ . }}
+    {{- end }}
+  controlPlaneEndpoint:
+    host: {{ .Slot.VIP }}
+    port: 6443
+  ipv4Config:
+    addresses:
+      - {{ .Slot.NodeIPStart }}-{{ .Slot.NodeIPEnd }}
+    prefix: {{ .Config.Network.Prefix }}
+    gateway: {{ .Config.Network.Gateway }}
+  dnsServers:
+    {{- range .Config.Network.DNSServers }}
+    - {{ . }}
+    {{- end }}
+  schedulerHints:
+    memoryAdjustment: {{ .Config.Proxmox.MemoryAdjustment }}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1alpha3
+kind: TalosControlPlane
+metadata:
+  # Machines and VMs are named after this and their template, plus a random suffix.
+  name: {{ .Name }}-controlplane
+spec:
+  version: {{ .KubernetesVersion }}
+  replicas: {{ .ControlPlaneReplicas }}
+  infrastructureTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+    kind: ProxmoxMachineTemplate
+    name: {{ .Name }}-controlplane
+  controlPlaneConfig:
+    controlplane:
+      generateType: controlplane
+      talosVersion: {{ .Config.Talos.Version }}
+      strategicPatches:
+        - |
+          cluster:
+            externalCloudProvider:
+              enabled: true
+              manifests:
+                - {{ .Config.Talos.CCMManifest }}
+          ---
+          apiVersion: v1alpha1
+          kind: KubeTalosAPIAccessConfig
+          allowedRoles:
+            - os:reader
+          allowedKubernetesNamespaces:
+            - kube-system
+          ---
+          apiVersion: v1alpha1
+          kind: UnattendedInstallConfig
+          installer:
+            image: {{ .Config.Talos.InstallerImage }}:{{ .Config.Talos.Version }}
+          provisioning:
+            diskSelector:
+              match: disk.dev_path == "{{ .Config.Talos.InstallDisk }}"
+          ---
+          apiVersion: v1alpha1
+          kind: Layer2VIPConfig
+          name: {{ .Slot.VIP }}
+          link: {{ .Config.Network.Link }}
+          ---
+          # No Flannel and no kube-proxy, Cilium replaces both.
+          apiVersion: v1alpha1
+          kind: KubeFlannelCNIConfig
+          $patch: delete
+          ---
+          apiVersion: v1alpha1
+          kind: KubeProxyConfig
+          enabled: false
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxMachineTemplate
+metadata:
+  name: {{ .Name }}-controlplane
+spec:
+  template:
+    spec:
+      {{- template "machine" (dict "Config" .Config "Size" .Config.ControlPlane "Role" "controlplane") }}
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha3
+kind: TalosConfigTemplate
+metadata:
+  name: {{ .Name }}-worker
+spec:
+  template:
+    spec:
+      generateType: worker
+      talosVersion: {{ .Config.Talos.Version }}
+      strategicPatches:
+        - |
+          cluster:
+            externalCloudProvider:
+              enabled: true
+          ---
+          apiVersion: v1alpha1
+          kind: UnattendedInstallConfig
+          installer:
+            image: {{ .Config.Talos.InstallerImage }}:{{ .Config.Talos.Version }}
+          provisioning:
+            diskSelector:
+              match: disk.dev_path == "{{ .Config.Talos.InstallDisk }}"
+          ---
+          apiVersion: v1alpha1
+          kind: KubeNodeConfig
+          labels:
+            bgp: enabled
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: {{ .Name }}-worker
+spec:
+  clusterName: {{ .Name }}
+  replicas: {{ .Workers }}
+  selector: {}
+  template:
+    spec:
+      clusterName: {{ .Name }}
+      version: {{ .KubernetesVersion }}
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: TalosConfigTemplate
+          name: {{ .Name }}-worker
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: ProxmoxMachineTemplate
+        name: {{ .Name }}-worker
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxMachineTemplate
+metadata:
+  name: {{ .Name }}-worker
+spec:
+  template:
+    spec:
+      {{- template "machine" (dict "Config" .Config "Size" .WorkerSize "Role" "worker") }}
+{{- define "machine" }}
+      sourceNode: {{ .Config.Proxmox.SourceNode }}
+      templateID: {{ .Config.Proxmox.TemplateID }}
+      full: true
+      storage: {{ .Config.Proxmox.Storage }}
+      format: {{ .Config.Proxmox.Format }}
+      numSockets: 1
+      numCores: {{ .Size.Cores }}
+      memoryMiB: {{ .Size.MemoryMiB }}
+      disks:
+        bootVolume:
+          disk: scsi0
+          sizeGb: {{ .Size.DiskGB }}
+      network:
+        networkDevices:
+          - name: net0
+            bridge: {{ .Config.Proxmox.Bridge }}
+            model: virtio
+            {{- if .Config.Proxmox.VLAN }}
+            vlan: {{ .Config.Proxmox.VLAN }}
+            {{- end }}
+            defaultIPv4: true
+      tags:
+        - {{ .Role }}
+        - talos
+      checks:
+        skipCloudInitStatus: true
+      metadataSettings:
+        providerIDInjection: true
+{{- end }}

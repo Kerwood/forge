@@ -1,0 +1,38 @@
+[[- /*
+The HelmChartProxy that installs Cilium on every cluster. Rendered with the
+config at startup, with [[ ]] as delimiters, since the {{ }} in valuesTemplate
+are rendered later by the add-on provider, once for each cluster.
+*/ -]]
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: cilium
+spec:
+  clusterSelector:
+    matchLabels:
+      cni: cilium
+  repoURL: [[ .Cilium.ChartRepo ]]
+  chartName: [[ .Cilium.ChartName ]]
+  releaseName: cilium
+  namespace: kube-system
+  version: [[ .Cilium.ChartVersion ]]
+  options:
+    wait: true
+    timeout: 10m
+  valuesTemplate: |
+    loadBalancerIPPools:
+      - name: lb-pool
+        cidrs:
+          - {{ index .Cluster.metadata.annotations "capi-console/lb-cidr" }}
+    bgp:
+      localASN: [[ .Cilium.LocalASN ]]
+      peers:
+        [[- range .Cilium.Peers ]]
+        - name: [[ .Name ]]
+          address: [[ .Address ]]
+          asn: [[ .ASN ]]
+        [[- end ]]
+      timers:
+        connectRetryTimeSeconds: [[ .Cilium.Timers.ConnectRetryTimeSeconds ]]
+        holdTimeSeconds: [[ .Cilium.Timers.HoldTimeSeconds ]]
+        keepAliveTimeSeconds: [[ .Cilium.Timers.KeepAliveTimeSeconds ]]

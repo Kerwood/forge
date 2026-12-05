@@ -1,0 +1,25 @@
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: homelab-1-worker
+spec:
+  clusterName: homelab-1
+  replicas: 2
+  # Like in a Deployment, the selector is how the MachineDeployment finds its
+  # own Machines. The field is required, but CAPI fills in the labels for both
+  # the selector and the Machines when it is left empty.
+  selector: {}
+  template:
+    spec:
+      # Must match spec.clusterName. CAPI checks it, but doesn't fill it in.
+      clusterName: homelab-1
+      version: v1.36.7
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: TalosConfigTemplate
+          name: homelab-1-worker
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: ProxmoxMachineTemplate
+        name: homelab-1-worker

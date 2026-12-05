@@ -1,0 +1,29 @@
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxCluster
+metadata:
+  name: homelab-1
+spec:
+  # The Proxmox nodes the VMs may be placed on, as named in the Proxmox UI.
+  allowedNodes:
+    - proxmox
+  # The Kubernetes API endpoint, which is the VIP. CAPI doesn't create it,
+  # it is set up by Talos in the control plane config below.
+  controlPlaneEndpoint:
+    host: 10.5.30.17
+    port: 6443
+  # The pool the IPAM provider hands out node IPs from.
+  # addresses is a range, or a list of ranges, within the subnet. The prefix and
+  # gateway are written into the network config of every node.
+  ipv4Config:
+    addresses:
+      - 10.5.30.18-10.5.30.30
+    prefix: 24
+    gateway: 10.5.30.1
+  dnsServers:
+    - 10.5.10.53
+  # The Proxmox provider places VMs on the Proxmox node with the most free
+  # memory, and won't go beyond this percentage of the host's memory. My
+  # host runs ZFS, and the ZFS cache (ARC) needs memory too, so 15% is left
+  # for it and Proxmox itself.
+  schedulerHints:
+    memoryAdjustment: 85

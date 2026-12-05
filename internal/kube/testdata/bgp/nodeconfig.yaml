@@ -1,0 +1,32 @@
+apiVersion: cilium.io/v2
+kind: CiliumBGPNodeConfig
+metadata:
+  name: test-1-worker-5v9mm-9zrsq
+spec:
+  bgpInstances:
+    - localASN: 64513
+      name: cilium
+      peers:
+        - name: router
+          peerASN: 64512
+          peerAddress: 10.5.30.1
+          peerConfigRef:
+            name: cilium
+status:
+  bgpInstances:
+    - localASN: 64513
+      name: cilium
+      peers:
+        - establishedTime: "2026-12-04T19:31:25Z"
+          name: router
+          peerASN: 64512
+          peerAddress: 10.5.30.1
+          peeringState: established
+          routeCount:
+            - advertised: 0
+              afi: ipv4
+              received: 0
+              safi: unicast
+          timers:
+            appliedHoldTimeSeconds: 9
+            appliedKeepaliveSeconds: 3

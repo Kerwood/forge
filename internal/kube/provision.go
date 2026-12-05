@@ -1,0 +1,230 @@
+package kube
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"text/template"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
+
+	"github.com/kerwood/capi-console/internal/config"
+)
+
+// FieldOwner is the server-side apply field manager of the console.
+const FieldOwner = "capi-console"
+
+var (
+	//go:embed templates/cluster.yaml.tmpl
+	clusterTemplateText string
+	//go:embed templates/helmchartproxy.yaml.tmpl
+	helmChartProxyTemplateText string
+
+	clusterTemplate = template.Must(template.New("cluster").Funcs(template.FuncMap{
+		"dict": func(kv ...any) map[string]any {
+			m := map[string]any{}
+			for i := 0; i+1 < len(kv); i += 2 {
+				m[kv[i].(string)] = kv[i+1]
+			}
+			return m
+		},
+	}).Parse(clusterTemplateText))
+
+	helmChartProxyTemplate = template.Must(template.New("hcp").Delims("[[", "]]").Parse(helmChartProxyTemplateText))
+)
+
+// Params are the values of one cluster: the create form, and the slot that
+// sets its addresses.
+type Params struct {
+	Name                 string
+	KubernetesVersion    string
+	ControlPlaneReplicas int
+	Workers              int
+	WorkerSize           config.MachineSize
+	Slot                 Slot
+
+	Config config.Config
+}
+
+// FormErrors maps a form field name to its error message.
+type FormErrors map[string]string
+
+var nameRe = regexp.MustCompile(`^[a-z]([-a-z0-9]*[a-z0-9])?$`)
+
+// ParseForm builds Params from the create form, and validates them against
+// the config. The slot is assigned when the cluster is created.
+func ParseForm(cfg config.Config, get func(string) string) (Params, FormErrors) {
+	errs := FormErrors{}
+	atoi := func(field string, min, max int) int {
+		v, err := strconv.Atoi(strings.TrimSpace(get(field)))
+		if err != nil || v < min || v > max {
+			errs[field] = fmt.Sprintf("Must be a number from %d to %d.", min, max)
+		}
+		return v
+	}
+
+	p := Params{
+		Name:              strings.TrimSpace(get("name")),
+		KubernetesVersion: get("kubernetesVersion"),
+		Config:            cfg,
+	}
+	p.ControlPlaneReplicas = atoi("controlPlaneReplicas", 1, 3)
+	if p.ControlPlaneReplicas == 2 {
+		errs["controlPlaneReplicas"] = "Use 1 or 3, etcd needs an odd number of members."
+	}
+	p.Workers = atoi("workers", 0, MaxWorkers(cfg, p.ControlPlaneReplicas))
+	p.WorkerSize.Cores = atoi("workerCores", 1, cfg.Workers.MaxCores)
+	// The form takes GB, Proxmox wants MiB.
+	p.WorkerSize.MemoryMiB = atoi("workerMemoryGB", 1, cfg.Workers.MaxMemoryMiB/1024) * 1024
+	p.WorkerSize.DiskGB = atoi("workerDiskGB", cfg.Workers.Default.DiskGB, cfg.Workers.MaxDiskGB)
+
+	// The name prefixes the other resource names, and the Secrets CAPI creates.
+	if len(p.Name) > 40 || !nameRe.MatchString(p.Name) {
+		errs["name"] = "Lowercase letters, digits and dashes, starting with a letter, at most 40 characters."
+	}
+	if !slices.Contains(cfg.Kubernetes.Versions, p.KubernetesVersion) {
+		errs["kubernetesVersion"] = "Pick one of the offered versions."
+	}
+	return p, errs
+}
+
+// MaxWorkers is the most workers a cluster can have with the given number of
+// control plane nodes: what fits in a slot, and at most the configured limit.
+func MaxWorkers(cfg config.Config, controlPlaneReplicas int) int {
+	if controlPlaneReplicas < 1 {
+		controlPlaneReplicas = 1
+	}
+	return max(0, min(cfg.Workers.MaxReplicas, MaxNodesPerSlot-controlPlaneReplicas))
+}
+
+// Render renders the CAPI resources of a cluster.
+func Render(p Params) ([]*unstructured.Unstructured, error) {
+	return renderObjects(clusterTemplate, p)
+}
+
+// RenderHelmChartProxy renders the shared HelmChartProxy that installs Cilium.
+func RenderHelmChartProxy(cfg config.Config) (*unstructured.Unstructured, error) {
+	objs, err := renderObjects(helmChartProxyTemplate, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if len(objs) != 1 {
+		return nil, fmt.Errorf("helmchartproxy template rendered %d objects, want 1", len(objs))
+	}
+	return objs[0], nil
+}
+
+func renderObjects(t *template.Template, data any) ([]*unstructured.Unstructured, error) {
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		return nil, fmt.Errorf("rendering %s template: %w", t.Name(), err)
+	}
+	var objs []*unstructured.Unstructured
+	for _, doc := range regexp.MustCompile(`(?m)^---\s*$`).Split(buf.String(), -1) {
+		if strings.TrimSpace(doc) == "" {
+			continue
+		}
+		u := &unstructured.Unstructured{}
+		if err := yaml.Unmarshal([]byte(doc), &u.Object); err != nil {
+			return nil, fmt.Errorf("parsing rendered %s template: %w\n%s", t.Name(), err, doc)
+		}
+		if len(u.Object) == 0 {
+			continue
+		}
+		objs = append(objs, u)
+	}
+	return objs, nil
+}
+
+func (k *Kube) apply(ctx context.Context, u *unstructured.Unstructured) error {
+	u.SetNamespace(k.config.Namespace)
+	if err := k.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
+		return fmt.Errorf("applying %s %s: %w", u.GetKind(), u.GetName(), err)
+	}
+	return nil
+}
+
+// EnsureHelmChartProxy applies the shared HelmChartProxy, so a change of the
+// chart version or BGP settings in the config is rolled out on restart.
+func (k *Kube) EnsureHelmChartProxy(ctx context.Context) error {
+	u, err := RenderHelmChartProxy(k.config)
+	if err != nil {
+		return err
+	}
+	return k.apply(ctx, u)
+}
+
+// Create claims a slot and applies the resources of a new cluster. An existing
+// cluster is never changed.
+func (k *Kube) Create(ctx context.Context, p Params) error {
+	existing := newObject(ClusterGVK)
+	err := k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: p.Name}, existing)
+	if err == nil {
+		return fmt.Errorf("a cluster called %q already exists", p.Name)
+	}
+	if !apierrors.IsNotFound(err) {
+		return fmt.Errorf("checking for an existing cluster: %w", err)
+	}
+
+	slot, claim, err := k.claimSlot(ctx, p.Name)
+	if err != nil {
+		return err
+	}
+	p.Slot = slot
+	objs, err := Render(p)
+	if err == nil {
+		for _, u := range objs {
+			if err = k.apply(ctx, u); err != nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		// The resources applied so far are left for the user to delete, but
+		// the slot is only released when nothing was created.
+		if objs == nil || apierrors.IsNotFound(k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: p.Name}, newObject(ClusterGVK))) {
+			_ = k.client.Delete(ctx, claim)
+		}
+		return err
+	}
+	if err := k.linkClaim(ctx, claim, p.Name); err != nil {
+		// Not fatal, cleanupClaims links it later.
+		k.log.Error(err, "linking slot claim to cluster", "cluster", p.Name)
+	}
+	return nil
+}
+
+// Delete deletes a Cluster. CAPI deletes its machines and VMs, and Kubernetes
+// deletes the slot claim, which frees the slot, once the Cluster is gone.
+func (k *Kube) Delete(ctx context.Context, name string) error {
+	c := newObject(ClusterGVK)
+	c.SetNamespace(k.config.Namespace)
+	c.SetName(name)
+	if err := k.client.Delete(ctx, c, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("deleting cluster: %w", err)
+	}
+	return nil
+}
+
+// Secret returns a key of a Secret, used for the kubeconfig and talosconfig downloads.
+func (k *Kube) Secret(ctx context.Context, name, key string) ([]byte, error) {
+	s := &corev1.Secret{}
+	if err := k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: name}, s); err != nil {
+		return nil, err
+	}
+	v, ok := s.Data[key]
+	if !ok {
+		return nil, fmt.Errorf("secret %s has no key %q", name, key)
+	}
+	return v, nil
+}

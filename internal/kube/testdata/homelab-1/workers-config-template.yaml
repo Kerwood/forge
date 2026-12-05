@@ -1,0 +1,30 @@
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha3
+kind: TalosConfigTemplate
+metadata:
+  name: homelab-1-worker
+spec:
+  template:
+    spec:
+      generateType: worker
+      talosVersion: v1.14.7
+      strategicPatches:
+        - |
+          # The kubelet on every node must run with the external cloud provider,
+          # otherwise the CCM never sets the provider ID on the workers. Only the
+          # setting is needed here, the CCM itself runs on the control plane.
+          cluster:
+            externalCloudProvider:
+              enabled: true
+          ---
+          apiVersion: v1alpha1
+          kind: UnattendedInstallConfig
+          installer:
+            image: factory.talos.dev/nocloud-installer/ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515:v1.14.7
+          provisioning:
+            diskSelector:
+              match: disk.dev_path == "/dev/sda"
+          ---
+          apiVersion: v1alpha1
+          kind: KubeNodeConfig
+          labels:
+            bgp: enabled

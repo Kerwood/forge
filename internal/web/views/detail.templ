@@ -1,0 +1,190 @@
+package views
+
+import (
+	"fmt"
+
+	"github.com/kerwood/capi-console/internal/kube"
+)
+
+// ClusterPage shows one cluster. The detail section is replaced on every
+// "cluster" event from /events?cluster=namespace/name.
+templ ClusterPage(name string, c *kube.ClusterView) {
+	@Layout(name) {
+		<div class="narrow wide" hx-ext="sse" sse-connect={ "/events?cluster=" + name }>
+			<div sse-swap="cluster">
+				@ClusterDetail(name, c)
+			</div>
+		</div>
+		// Outside the part the live updates replace, so an update doesn't
+		// close the dialog while someone is typing.
+		@DeleteDialog(name)
+	}
+}
+
+// DeleteDialog asks for the word "delete" before a cluster is deleted. The
+// server checks the word too.
+templ DeleteDialog(name string) {
+	<dialog id="delete-dialog" onclose="this.querySelector('form').reset(); this.querySelector('[type=submit]').disabled = true">
+		<article>
+			<header>
+				<h3>Delete { name }?</h3>
+			</header>
+			<p>
+				This deletes the cluster and all its VMs. Anything running in it is lost,
+				and it can't be undone.
+			</p>
+			<form id="delete-form" hx-post={ clusterURL(name) + "/delete" } hx-disabled-elt="find [type=submit]">
+				<label>
+					Type <strong>delete</strong> to confirm
+					<input
+						name="confirm"
+						autocomplete="off"
+						spellcheck="false"
+						required
+						oninput="this.closest('dialog').querySelector('[type=submit]').disabled = this.value !== 'delete'"
+					/>
+				</label>
+			</form>
+			<footer>
+				<button type="button" class="secondary" onclick="this.closest('dialog').close()">Cancel</button>
+				<button type="submit" form="delete-form" class="danger" disabled>Delete cluster</button>
+			</footer>
+		</article>
+	</dialog>
+}
+
+templ ClusterDetail(name string, c *kube.ClusterView) {
+	if c == nil {
+		<article>
+			<h2>{ name }</h2>
+			<p>The cluster doesn't exist, or it has been deleted.</p>
+			<a href="/" role="button" class="secondary">Back to clusters</a>
+		</article>
+	} else {
+		<div class="title">
+			<h2>{ c.Name }</h2>
+			@StatusBadge(c.Status)
+		</div>
+		if c.Message != "" {
+			<article class="message"><small>{ c.Message }</small></article>
+		}
+		<div class="grid stats">
+			<article>
+				<header>Control plane</header>
+				<strong>{ fmt.Sprintf("%d/%d", c.ControlPlaneReady, c.ControlPlaneDesired) }</strong> ready
+			</article>
+			<article>
+				<header>Workers</header>
+				<strong>{ fmt.Sprintf("%d/%d", c.WorkersReady, c.WorkersDesired) }</strong> ready
+			</article>
+			<article>
+				<header>Kubernetes API</header>
+				<strong>{ orDash(c.Endpoint) }</strong>
+				<br/>
+				<small class="muted">{ orDash(c.Version) }</small>
+			</article>
+			<article>
+				<header>Cilium</header>
+				if c.CiliumReady {
+					<strong>Ready</strong>
+				} else {
+					<strong class="muted">Not ready</strong>
+				}
+				<br/>
+				<small class="muted">LB pool { orDash(c.LoadBalancer) }</small>
+			</article>
+		</div>
+		<h3>Machines</h3>
+		<table class="striped">
+			<thead>
+				<tr>
+					<th>Name</th>
+					<th>Role</th>
+					<th>Phase</th>
+					<th>Ready</th>
+					<th>IP</th>
+					<th>Version</th>
+					<th>BGP</th>
+				</tr>
+			</thead>
+			<tbody>
+				if len(c.Machines) == 0 {
+					<tr><td colspan="7">No machines yet.</td></tr>
+				}
+				for _, m := range c.Machines {
+					<tr>
+						<td>{ m.Name }</td>
+						<td>{ m.Role }</td>
+						<td title={ "CAPI phase: " + orDash(m.Phase) }>{ phaseLabel(m.Phase) }</td>
+						<td>
+							if m.Ready {
+								<span class="ok-text">Ready</span>
+							} else {
+								<span class="muted" title={ m.Message }>Not ready</span>
+							}
+						</td>
+						<td>{ orDash(m.Address) }</td>
+						<td>{ orDash(m.Version) }</td>
+						<td>
+							if m.BGP != "" {
+								<span class={ "badge", bgpClass(m.BGP) } title={ m.BGPPeers }>{ m.BGP }</span>
+							} else if m.Role == "worker" && c.BGPState == kube.RemoteUnavailable {
+								<span class="muted" title={ c.BGPError }>unavailable</span>
+							} else {
+								–
+							}
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+		<div class="actions">
+			if c.ControlPlaneReady > 0 {
+				<a href={ templ.SafeURL(clusterURL(name) + "/kubeconfig") } role="button" class="secondary" download>Download kubeconfig</a>
+				<a href={ templ.SafeURL(clusterURL(name) + "/talosconfig") } role="button" class="secondary" download>Download talosconfig</a>
+			}
+			if c.Status != kube.StatusDeleting {
+				<button class="danger" onclick="document.getElementById('delete-dialog').showModal()">Delete cluster</button>
+			}
+		</div>
+	}
+}
+
+// machinePhases are the phases a Machine goes through on its way up.
+var machinePhases = []string{"Pending", "Provisioning", "Provisioned", "Running"}
+
+// phaseNames are shown instead of the CAPI phase names. "Provisioned" reads
+// as if provisioning is done, while the VM is up and Talos is installing
+// itself and joining the cluster.
+var phaseNames = map[string]string{"Provisioned": "Bootstrapping"}
+
+// phaseLabel shows how far a machine is, like "Provisioning (2/4)". Running,
+// the last step, and phases outside the way up, like Deleting or Failed, are
+// shown without a step.
+func phaseLabel(phase string) string {
+	name := phase
+	if n, ok := phaseNames[phase]; ok {
+		name = n
+	}
+	if phase == "Running" {
+		return name
+	}
+	for i, p := range machinePhases {
+		if p == phase {
+			return fmt.Sprintf("%s (%d/%d)", name, i+1, len(machinePhases))
+		}
+	}
+	return orDash(name)
+}
+
+func bgpClass(state string) string {
+	switch state {
+	case "established":
+		return "ok"
+	case "idle":
+		return "bad"
+	default:
+		// active, connect, opensent, openconfirm: trying to connect.
+		return "warn"
+	}
+}
