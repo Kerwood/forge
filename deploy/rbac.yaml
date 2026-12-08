@@ -35,14 +35,17 @@ rules:
   - apiGroups: [infrastructure.cluster.x-k8s.io]
     resources: [proxmoxmachines]
     verbs: [get, list, watch]
-  # The shared add-ons: HelmChartProxies, and the ClusterResourceSet with the
-  # NetBird key. Also the per-cluster releases the HelmChartProxies create.
+  # The shared add-ons: HelmChartProxies, and the ClusterResourceSets with the
+  # NetBird key and the Cloudflare token. Delete, for an add-on turned off,
+  # like NetBird's operator. Also the per-cluster releases the
+  # HelmChartProxies create.
   - apiGroups: [addons.cluster.x-k8s.io]
     resources: [helmchartproxies, clusterresourcesets]
-    verbs: [get, create, patch, update]
+    verbs: [get, create, patch, update, delete]
+  # Patch, to nudge an add-on that waits for another, see nudge.go.
   - apiGroups: [addons.cluster.x-k8s.io]
     resources: [helmreleaseproxies]
-    verbs: [get, list, watch]
+    verbs: [get, list, watch, patch]
   # Slot claims.
   - apiGroups: [""]
     resources: [configmaps]

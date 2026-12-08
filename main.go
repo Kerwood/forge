@@ -17,6 +17,7 @@ import (
 
 	"github.com/kerwood/forge/internal/broker"
 	"github.com/kerwood/forge/internal/config"
+	"github.com/kerwood/forge/internal/dns"
 	"github.com/kerwood/forge/internal/kube"
 	"github.com/kerwood/forge/internal/web"
 )
@@ -24,6 +25,7 @@ import (
 func main() {
 	addr := flag.String("listen", ":8080", "address to listen on")
 	configPath := flag.String("config", "", "path to the config file, defaults are used when empty")
+	dnsListen := flag.String("dns-listen", "", "address the DNS server listens on, overrides dns.listen in the config")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -33,13 +35,13 @@ func main() {
 	// client-go logs through klog, e.g. failed watches on workload clusters.
 	klog.SetLogger(log.WithName("client-go"))
 
-	if err := run(*addr, *configPath); err != nil {
+	if err := run(*addr, *configPath, *dnsListen); err != nil {
 		log.Error(err, "exiting")
 		os.Exit(1)
 	}
 }
 
-func run(addr, configPath string) error {
+func run(addr, configPath, dnsListen string) error {
 	log := ctrl.Log.WithName("forge")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -47,6 +49,9 @@ func run(addr, configPath string) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return err
+	}
+	if dnsListen != "" {
+		cfg.DNS.Listen = dnsListen
 	}
 	// In-cluster config when running as a pod, otherwise $KUBECONFIG or ~/.kube/config.
 	restCfg, err := ctrl.GetConfig()
@@ -62,6 +67,17 @@ func run(addr, configPath string) error {
 	log.Info("starting watches")
 	if err := k.Start(ctx); err != nil {
 		return err
+	}
+
+	// DNS for the zone, see internal/dns. The console keeps running if it
+	// can't listen, e.g. when the port is taken.
+	if cfg.DNS.Zone != "" {
+		d := dns.New(cfg.DNS.Zone, k.GatewayIP, log.WithName("dns"))
+		go func() {
+			if err := d.Run(ctx, cfg.DNS.Listen); err != nil {
+				log.Error(err, "the DNS server stopped, names in the zone don't resolve", "zone", cfg.DNS.Zone, "address", cfg.DNS.Listen)
+			}
+		}()
 	}
 
 	srv := &http.Server{

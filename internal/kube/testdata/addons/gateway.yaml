@@ -1,0 +1,25 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: gateway
+spec:
+  chartName: capi-gateway
+  clusterSelector:
+    matchExpressions:
+    - key: forge/slot
+      operator: Exists
+  namespace: gateway
+  options:
+    atomic: true
+    install:
+      createNamespace: true
+    timeout: 10m
+    wait: true
+  releaseName: gateway
+  repoURL: https://kerwood.github.io/helm-charts
+  valuesTemplate: |
+    gateway:
+      name: default
+      address: {{ index .Cluster.metadata.annotations "forge/gateway-ip" }}
+      hostname: "*.{{ .Cluster.metadata.name }}.k8s.tunnelr.net"
+  version: 1.0.2

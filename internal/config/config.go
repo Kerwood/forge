@@ -27,6 +27,8 @@ type Config struct {
 	Cilium       Cilium       `json:"cilium"`
 	CertManager  CertManager  `json:"certManager"`
 	NetBird      NetBird      `json:"netbird"`
+	DNS          DNS          `json:"dns"`
+	Gateway      Gateway      `json:"gateway"`
 	ControlPlane MachineSize  `json:"controlPlane"`
 	Workers      WorkerLimits `json:"workers"`
 }
@@ -181,16 +183,21 @@ type CertManager struct {
 	ChartVersion string `json:"chartVersion"`
 }
 
-// NetBird is the NetBird Kubernetes operator. It is only installed when the
-// API key is set, in the NETBIRD_API_KEY environment variable.
+// NetBird is the NetBird add-ons, only installed when the API key is set, in
+// the NETBIRD_API_KEY environment variable: the NetBird proxy operator, and
+// NetBird's own Kubernetes operator when Operator.Enabled is set.
 type NetBird struct {
-	ChartRepo    string `json:"chartRepo"`
-	ChartName    string `json:"chartName"`
-	ChartVersion string `json:"chartVersion"`
+	// NetBird's Kubernetes operator, from the capi-netbird chart. Off by
+	// default: turning it off uninstalls it from every cluster.
+	Operator     NetBirdOperator `json:"operator"`
+	ChartRepo    string          `json:"chartRepo"`
+	ChartName    string          `json:"chartName"`
+	ChartVersion string          `json:"chartVersion"`
 	// The NetBird management URL. Empty is NetBird Cloud.
 	ManagementURL string `json:"managementURL"`
-	// An existing custom DNS zone in NetBird. When set, every cluster gets a
-	// NetworkRouter that creates its records in this zone.
+	// An existing custom DNS zone in NetBird. When set, and the operator is
+	// enabled, every cluster gets a NetworkRouter that creates its records in
+	// this zone.
 	DNSZone string `json:"dnsZone"`
 	// The access token of a NetBird service user, from NETBIRD_API_KEY.
 	APIKey string `json:"-"`
@@ -211,6 +218,49 @@ func (n NetBird) APIURL() string {
 }
 
 // Chart is a Helm chart in a chart repository.
+// DNS is the zone Forge answers for: <anything>.<cluster>.<zone> is the
+// address of the cluster's default Gateway. A DNS server forwards the zone to
+// Forge. With no zone, Forge doesn't answer DNS, and the Gateways get no
+// hostname.
+type DNS struct {
+	Zone string `json:"zone"`
+	// Listen is the address the DNS server listens on, UDP and TCP.
+	Listen string `json:"listen"`
+}
+
+// Gateway is the capi-gateway chart, installed in every cluster: a shared
+// Gateway on the first address of the cluster's LoadBalancer pool, serving
+// *.<cluster>.<dns zone>. With a Cloudflare API token, in the
+// CLOUDFLARE_API_TOKEN environment variable, it serves HTTPS with a Let's
+// Encrypt certificate, and redirects HTTP to it.
+type Gateway struct {
+	ChartRepo    string `json:"chartRepo"`
+	ChartName    string `json:"chartName"`
+	ChartVersion string `json:"chartVersion"`
+	// The ACME server, like Let's Encrypt's staging server while testing.
+	ACMEServer string `json:"acmeServer"`
+	// An email for the ACME account. Optional.
+	ACMEEmail string `json:"acmeEmail"`
+	// From CLOUDFLARE_API_TOKEN: Zone > DNS > Edit and Zone > Zone > Read,
+	// for the DNS zone's domain.
+	CloudflareAPIToken string `json:"-"`
+}
+
+// TLS reports whether the Gateways serve HTTPS: they need a hostname, and a
+// token to prove the domain is ours.
+func (c Config) GatewayTLS() bool {
+	return c.DNS.Zone != "" && c.Gateway.CloudflareAPIToken != ""
+}
+
+type NetBirdOperator struct {
+	Enabled bool `json:"enabled"`
+}
+
+// NetBirdOperator reports whether NetBird's Kubernetes operator is installed.
+func (c Config) NetBirdOperator() bool {
+	return c.NetBird.APIKey != "" && c.NetBird.Operator.Enabled
+}
+
 type Chart struct {
 	ChartRepo    string `json:"chartRepo"`
 	ChartName    string `json:"chartName"`
@@ -285,7 +335,7 @@ func Default() Config {
 		Cilium: Cilium{
 			ChartRepo:    "https://kerwood.github.io/helm-charts",
 			ChartName:    "capi-cilium",
-			ChartVersion: "1.0.3",
+			ChartVersion: "1.0.4",
 			LocalASN:     64513,
 			Peers:        []Peer{{Name: "router", Address: "10.5.30.1", ASN: 64512}},
 			Timers:       Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
@@ -307,6 +357,14 @@ func Default() Config {
 			},
 			ProxyDomain: "tunnelr.net",
 		},
+		// Not 5353, which is mDNS, open on most desktops.
+		DNS: DNS{Zone: "k8s.tunnelr.net", Listen: ":8053"},
+		Gateway: Gateway{
+			ChartRepo:    "https://kerwood.github.io/helm-charts",
+			ChartName:    "capi-gateway",
+			ChartVersion: "1.0.2",
+			ACMEServer:   "https://acme-v02.api.letsencrypt.org/directory",
+		},
 		// 4 GB, the size Talos recommends. With 2 GB the node runs out of memory
 		// while a new cluster comes up, since everything is scheduled on it until
 		// the cloud controller manager has initialized the workers.
@@ -326,6 +384,7 @@ func Default() Config {
 func Load(path string) (Config, error) {
 	cfg := Default()
 	cfg.NetBird.APIKey = os.Getenv("NETBIRD_API_KEY")
+	cfg.Gateway.CloudflareAPIToken = os.Getenv("CLOUDFLARE_API_TOKEN")
 	if path != "" {
 		data, err := os.ReadFile(path)
 		if err != nil {

@@ -7,6 +7,9 @@ metadata:
     forge/slot: "1"
   annotations:
     forge/lb-cidr: 10.0.100.0/24
+    forge/gateway-ip: 10.0.100.1
+    forge/lb-start: 10.0.100.2
+    forge/lb-stop: 10.0.100.254
 spec:
   controlPlaneRef:
     apiGroup: controlplane.cluster.x-k8s.io

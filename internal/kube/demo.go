@@ -28,6 +28,8 @@ const (
 	demoImage     = "docker.io/traefik/whoami:v1.11"
 	// Cilium creates the LoadBalancer Service of a Gateway as cilium-gateway-<name>.
 	demoGatewayService = "cilium-gateway-" + demoName
+	// demoDefaultRoute attaches it to the cluster's default Gateway.
+	demoDefaultRoute = demoName + "-default"
 )
 
 var (
@@ -42,6 +44,9 @@ var (
 type DemoOptions struct {
 	// Gateway exposes it through a Cilium Gateway, on the Gateway's LoadBalancer IP.
 	Gateway bool
+	// DefaultGateway exposes it through the cluster's default Gateway, on
+	// whoami.<cluster>.<zone>.
+	DefaultGateway bool
 	// NetBird exposes it through the NetBird reverse proxy, on Domain, with SSO.
 	NetBird bool
 	Domain  string
@@ -72,6 +77,14 @@ type DemoView struct {
 	// The Gateway's LoadBalancer IP, once Cilium has given it one.
 	GatewayAddress string
 
+	// DefaultGateway is true when it has a route on the default Gateway, for
+	// DefaultGatewayHost. Ready once the Gateway accepted the route. TLS is
+	// set by the cluster view, from the config.
+	DefaultGateway      bool
+	DefaultGatewayHost  string
+	DefaultGatewayReady bool
+	DefaultGatewayTLS   bool
+
 	NetBird bool
 	Domain  string
 	// From the ProxyService status.
@@ -82,13 +95,14 @@ type DemoView struct {
 
 // ours reports whether an object is the demo's, made by Forge.
 func ours(u *unstructured.Unstructured) bool {
-	return u.GetName() == demoName && u.GetLabels()["app.kubernetes.io/managed-by"] == "forge"
+	name := u.GetName()
+	return (name == demoName || name == demoDefaultRoute) && u.GetLabels()["app.kubernetes.io/managed-by"] == "forge"
 }
 
 // demoView reads the demo's state from the watched objects in its namespace.
-func demoView(deployments, gateways, proxies []*unstructured.Unstructured) DemoView {
+func demoView(deployments, gateways, proxies, routes []*unstructured.Unstructured) DemoView {
 	var v DemoView
-	for _, list := range [][]*unstructured.Unstructured{deployments, gateways, proxies} {
+	for _, list := range [][]*unstructured.Unstructured{deployments, gateways, proxies, routes} {
 		for _, u := range list {
 			if ours(u) && u.GetDeletionTimestamp() != nil {
 				v.Removing = true
@@ -109,6 +123,25 @@ func demoView(deployments, gateways, proxies []*unstructured.Unstructured) DemoV
 			if addrs, _, _ := unstructured.NestedSlice(g.Object, "status", "addresses"); len(addrs) > 0 {
 				if a, ok := addrs[0].(map[string]any); ok {
 					v.GatewayAddress, _ = a["value"].(string)
+				}
+			}
+		}
+	}
+	for _, r := range routes {
+		if r.GetName() != demoDefaultRoute || !ours(r) || r.GetDeletionTimestamp() != nil {
+			continue
+		}
+		v.DefaultGateway = true
+		if hosts, _, _ := unstructured.NestedStringSlice(r.Object, "spec", "hostnames"); len(hosts) > 0 {
+			v.DefaultGatewayHost = hosts[0]
+		}
+		parents, _, _ := unstructured.NestedSlice(r.Object, "status", "parents")
+		for _, p := range parents {
+			pm, _ := p.(map[string]any)
+			conds, _ := pm["conditions"].([]any)
+			for _, c := range conds {
+				if cm, ok := c.(map[string]any); ok && cm["type"] == "Accepted" && cm["status"] == "True" {
+					v.DefaultGatewayReady = true
 				}
 			}
 		}
@@ -170,7 +203,7 @@ func (k *Kube) DeployDemo(ctx context.Context, cluster string, o DemoOptions) er
 		return nil
 	}
 	remove := func(gvr schema.GroupVersionResource) error {
-		return removeDemoObject(ctx, c, gvr)
+		return removeDemoObject(ctx, c, gvr, demoName)
 	}
 
 	// The NetBird proxy reaches a LoadBalancer IP: the Gateway's, or else the
@@ -210,6 +243,17 @@ func (k *Kube) DeployDemo(ctx context.Context, cluster string, o DemoOptions) er
 		}
 	}
 
+	if o.DefaultGateway {
+		if k.config.DNS.Zone == "" {
+			return fmt.Errorf("the default Gateway has no hostname, since Forge has no DNS zone")
+		}
+		if err := apply(httpRouteGVR, demoDefaultHTTPRoute(DemoHost(cluster, k.config.DNS.Zone))); err != nil {
+			return err
+		}
+	} else if err := removeDemoObject(ctx, c, httpRouteGVR, demoDefaultRoute); err != nil {
+		return err
+	}
+
 	if o.NetBird {
 		target := demoName
 		if o.Gateway {
@@ -231,8 +275,11 @@ func (k *Kube) RemoveDemo(ctx context.Context, cluster string) error {
 	if c == nil {
 		return fmt.Errorf("the cluster's API can't be reached")
 	}
+	if err := removeDemoObject(ctx, c, httpRouteGVR, demoDefaultRoute); err != nil {
+		return err
+	}
 	for _, gvr := range demoKinds {
-		if err := removeDemoObject(ctx, c, gvr); err != nil {
+		if err := removeDemoObject(ctx, c, gvr, demoName); err != nil {
 			return err
 		}
 	}
@@ -244,14 +291,14 @@ func (k *Kube) RemoveDemo(ctx context.Context, cluster string) error {
 // operator, is not found too, and fine. The Deployment is deleted in the
 // foreground, so it stays until its pod is gone, which keeps the test
 // "Removing" until then.
-func removeDemoObject(ctx context.Context, c dynamic.Interface, gvr schema.GroupVersionResource) error {
+func removeDemoObject(ctx context.Context, c dynamic.Interface, gvr schema.GroupVersionResource, name string) error {
 	res := c.Resource(gvr).Namespace(DemoNamespace)
-	u, err := res.Get(ctx, demoName, metav1.GetOptions{})
+	u, err := res.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("reading %s %s: %w", gvr.Resource, demoName, err)
+		return fmt.Errorf("reading %s %s: %w", gvr.Resource, name, err)
 	}
 	if !ours(u) {
 		return nil
@@ -261,8 +308,8 @@ func removeDemoObject(ctx context.Context, c dynamic.Interface, gvr schema.Group
 		foreground := metav1.DeletePropagationForeground
 		opts.PropagationPolicy = &foreground
 	}
-	if err := res.Delete(ctx, demoName, opts); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("removing %s %s: %w", gvr.Resource, demoName, err)
+	if err := res.Delete(ctx, name, opts); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("removing %s %s: %w", gvr.Resource, name, err)
 	}
 	return nil
 }
@@ -356,6 +403,27 @@ func demoProxyService(domain, service string) map[string]any {
 		"spec": map[string]any{
 			"serviceRef": map[string]any{"name": service, "port": int64(80)},
 			"domain":     domain,
+		},
+	}
+}
+
+// DemoHost is the demo's hostname on the default Gateway.
+func DemoHost(cluster, zone string) string {
+	return demoName + "." + cluster + "." + zone
+}
+
+// demoDefaultHTTPRoute attaches the demo to the cluster's default Gateway.
+func demoDefaultHTTPRoute(host string) map[string]any {
+	return map[string]any{
+		"apiVersion": "gateway.networking.k8s.io/v1",
+		"kind":       "HTTPRoute",
+		"metadata":   map[string]any{"name": demoDefaultRoute, "namespace": DemoNamespace, "labels": demoLabels()},
+		"spec": map[string]any{
+			"parentRefs": []any{map[string]any{"name": GatewayName, "namespace": GatewayNamespace}},
+			"hostnames":  []any{host},
+			"rules": []any{map[string]any{
+				"backendRefs": []any{map[string]any{"name": demoName, "port": int64(80)}},
+			}},
 		},
 	}
 }

@@ -41,6 +41,8 @@ var (
 	}).Parse(clusterTemplateText))
 
 	addonsTemplate = template.Must(template.New("addons").Delims("[[", "]]").Funcs(template.FuncMap{
+		"gatewayNamespace": func() string { return GatewayNamespace },
+		"gatewayName":      func() string { return GatewayName },
 		// quote makes a string safe to use as a YAML value.
 		"quote": func(s string) (string, error) {
 			b, err := json.Marshal(s)
@@ -160,15 +162,57 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 	if k.config.NetBird.APIKey == "" {
 		k.log.Info("NETBIRD_API_KEY is not set, NetBird is not installed")
 	}
+	if !k.config.GatewayTLS() {
+		k.log.Info("CLOUDFLARE_API_TOKEN or dns.zone is not set, the Gateways serve HTTP only")
+	}
 	objs, err := RenderAddons(k.config)
 	if err != nil {
 		return err
 	}
+	charts := newChartIndexes()
 	for _, u := range objs {
+		released, err := charts.hasChart(ctx, u)
+		if err != nil {
+			// The repository can't be read: apply it anyway, as before.
+			k.log.Info("can't check the chart version, applying it anyway", "name", u.GetName(), "error", err.Error())
+		} else if !released {
+			k.log.Error(nil, "the chart version isn't in its repository, keeping the add-on as it is",
+				"name", u.GetName(), "chart", str(u, "spec", "chartName"), "version", str(u, "spec", "version"))
+			continue
+		}
 		if err := k.apply(ctx, u); err != nil {
 			return fmt.Errorf("%s: %w", u.GetName(), err)
 		}
 	}
+	// Turned off, NetBird's operator is uninstalled from every cluster: the
+	// add-on provider uninstalls the releases of a deleted HelmChartProxy.
+	if !k.config.NetBirdOperator() {
+		if err := k.removeAddon(ctx, "netbird", k.config.NetBird.ChartName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeAddon deletes a shared HelmChartProxy Forge made, which uninstalls
+// the add-on from every cluster. One with another chart isn't Forge's, and
+// is left alone.
+func (k *Kube) removeAddon(ctx context.Context, name, chart string) error {
+	u := newObject(HelmChartProxyGVK)
+	err := k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: name}, u)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading HelmChartProxy %s: %w", name, err)
+	}
+	if str(u, "spec", "chartName") != chart || u.GetDeletionTimestamp() != nil {
+		return nil
+	}
+	if err := k.client.Delete(ctx, u); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("removing HelmChartProxy %s: %w", name, err)
+	}
+	k.log.Info("removed an add-on that is turned off, it is uninstalled from every cluster", "name", name, "chart", chart)
 	return nil
 }
 

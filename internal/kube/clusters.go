@@ -36,8 +36,12 @@ type ClusterView struct {
 	// Slot and LoadBalancer are set on clusters the console created.
 	Slot         string
 	LoadBalancer string
-	Phase        string
-	Status       Status
+	// GatewayIP and GatewayHostname are the cluster's default Gateway, see
+	// gateway.go. The hostname is empty without a DNS zone.
+	GatewayIP       string
+	GatewayHostname string
+	Phase           string
+	Status          Status
 	// Message explains a status that isn't Ready.
 	Message  string
 	Endpoint string
@@ -77,6 +81,9 @@ type ClusterView struct {
 	// The whoami demo, and the domain the form suggests for the NetBird proxy.
 	Demo       DemoView
 	DemoDomain string
+	// DemoHost is the demo's hostname on the default Gateway, or empty
+	// without a DNS zone.
+	DemoHost string
 
 	// Kubeconfig and Talosconfig are true once their Secrets exist, so the
 	// files can be downloaded. Only set on the cluster page.
@@ -199,6 +206,7 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 		Name:         c.GetName(),
 		Slot:         c.GetLabels()[SlotLabel],
 		LoadBalancer: c.GetAnnotations()[LoadBalancerAnnotation],
+		GatewayIP:    c.GetAnnotations()[GatewayIPAnnotation],
 		Created:      c.GetCreationTimestamp().Time,
 		Phase:        str(c, "status", "phase"),
 		Endpoint:     str(c, "spec", "controlPlaneEndpoint", "host"),
@@ -288,12 +296,22 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 		ciliumReadyAt = conditionTime(h, "Ready")
 	}
 	for _, n := range addonNames {
-		v.Addons = append(v.Addons, readAddon(n.name, n.release))
+		// NetBird's operator is only listed when it is turned on.
+		if n.release == "netbird-operator" && !k.config.NetBirdOperator() {
+			continue
+		}
+		a := readAddon(n.name, n.release)
+		a.Description = strings.NewReplacer("<cluster>", v.Name, "<zone>", k.config.DNS.Zone).Replace(n.description)
+		v.Addons = append(v.Addons, a)
 	}
 
 	remote := k.remotes.data(v.Name)
 	v.BGPPeers, v.BGPState, v.BGPError, v.Warnings = remote.Peers, remote.State, remote.Error, remote.Warnings
 	v.Demo = remote.Demo
+	v.Demo.DefaultGatewayTLS = k.config.GatewayTLS()
+	if z := k.config.DNS.Zone; z != "" {
+		v.DemoHost = DemoHost(v.Name, z)
+	}
 	if d := k.config.NetBird.ProxyDomain; d != "" {
 		v.DemoDomain = "whoami-" + v.Name + "." + d
 	}
@@ -328,6 +346,9 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 	_, v.CiliumRestartPending = c.GetAnnotations()[CiliumRestartAnnotation]
 	v.UpgradingTo = c.GetAnnotations()[UpgradeAnnotation]
 	v.UpgradeTargets = UpgradeTargets(k.config.Kubernetes.Versions, v.Version)
+	if v.GatewayIP != "" {
+		v.GatewayHostname = GatewayHostname(v.Name, k.config.DNS.Zone)
+	}
 	v.HA = v.ControlPlaneDesired >= HAControlPlaneReplicas
 	v.MaxWorkers = MaxWorkers(k.config, int(v.ControlPlaneDesired))
 	v.MaxWorkersHA = MaxWorkers(k.config, HAControlPlaneReplicas)
@@ -522,15 +543,22 @@ func num(u *unstructured.Unstructured, fields ...string) int64 {
 // addonNames are the add-ons in the add-on table, by the release name of
 // their shared HelmChartProxy. Cilium isn't one: the cluster can't work
 // without it, so it has its own tile.
-var addonNames = []struct{ name, release string }{
-	{"Cert Manager", "cert-manager"},
-	{"NetBird", "netbird-operator"},
-	{"NetBird Proxy", "netbird-proxy-operator"},
+var addonNames = []struct{ name, release, description string }{
+	{"Cert Manager", "cert-manager",
+		"Issues and renews TLS certificates, like the Default Gateway's from Let's Encrypt."},
+	{"NetBird", "netbird-operator",
+		"The NetBird Kubernetes operator: routing peers and network resources, to reach Services from NetBird peers."},
+	{"NetBird Proxy", "netbird-proxy-operator",
+		"Publishes Services through the NetBird reverse proxy, from ProxyService resources."},
+	{"Default Gateway", "gateway",
+		"A shared Gateway on the first IP of the LoadBalancer pool, for *.<cluster>.<zone>. Apps attach with an HTTPRoute."},
 }
 
 // Addon is a Helm release a shared HelmChartProxy installs in a cluster.
 type Addon struct {
 	Name string
+	// Description says what it installs, shown on hover.
+	Description string
 	// Installed is true when the cluster has a release of the add-on.
 	Installed bool
 	// Chart and Version are the upstream chart and the version of the

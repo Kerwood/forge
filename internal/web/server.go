@@ -316,9 +316,10 @@ func (s *Server) deployDemo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := kube.DemoOptions{
-		Gateway: r.PostForm.Get("gateway") == "on",
-		NetBird: r.PostForm.Get("netbird") == "on",
-		Domain:  r.PostForm.Get("domain"),
+		Gateway:        r.PostForm.Get("gateway") == "on",
+		DefaultGateway: r.PostForm.Get("defaultgateway") == "on",
+		NetBird:        r.PostForm.Get("netbird") == "on",
+		Domain:         r.PostForm.Get("domain"),
 	}
 	if msg := o.Validate(); msg != "" {
 		s.render(w, r, views.DemoError(msg))
@@ -329,7 +330,7 @@ func (s *Server) deployDemo(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, views.DemoError(err.Error()))
 		return
 	}
-	s.log.Info("deployed the demo", "cluster", name, "gateway", o.Gateway, "netbird", o.NetBird, "domain", o.Domain)
+	s.log.Info("deployed the demo", "cluster", name, "gateway", o.Gateway, "default-gateway", o.DefaultGateway, "netbird", o.NetBird, "domain", o.Domain)
 	w.Header().Set("HX-Refresh", "true")
 }
 

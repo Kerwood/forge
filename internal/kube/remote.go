@@ -193,9 +193,9 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 	if err := start(warnings, eventGVR); err != nil {
 		return err
 	}
-	// The whoami demo's objects, by their name in its namespace.
+	// The whoami demo's objects, by their label in its namespace.
 	demo := dynamicinformer.NewFilteredDynamicSharedInformerFactory(client, 0, DemoNamespace, func(o *metav1.ListOptions) {
-		o.FieldSelector = "metadata.name=" + demoName
+		o.LabelSelector = "app.kubernetes.io/name=" + demoName
 	})
 	if err := start(demo, deploymentGVR); err != nil {
 		return err
@@ -211,6 +211,7 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 	}{
 		{factory: all, gvr: bgpNodeConfigGVR},
 		{factory: demo, gvr: gatewayGVR},
+		{factory: demo, gvr: httpRouteGVR},
 		{factory: demo, gvr: proxyServiceGVR},
 	}
 	startOptional := func() error {
@@ -345,11 +346,12 @@ func (r *remotes) data(name string) remoteData {
 	d.Nodes = map[string]NodeCapacity{}
 	list(nodeGVR, func(u *unstructured.Unstructured) { d.Nodes[u.GetName()] = nodeCapacity(u) })
 	list(eventGVR, func(u *unstructured.Unstructured) { d.Warnings = append(d.Warnings, eventView(u)) })
-	var deployments, gateways, proxies []*unstructured.Unstructured
+	var deployments, gateways, proxies, routes []*unstructured.Unstructured
 	list(deploymentGVR, func(u *unstructured.Unstructured) { deployments = append(deployments, u) })
 	list(gatewayGVR, func(u *unstructured.Unstructured) { gateways = append(gateways, u) })
 	list(proxyServiceGVR, func(u *unstructured.Unstructured) { proxies = append(proxies, u) })
-	d.Demo = demoView(deployments, gateways, proxies)
+	list(httpRouteGVR, func(u *unstructured.Unstructured) { routes = append(routes, u) })
+	d.Demo = demoView(deployments, gateways, proxies, routes)
 	sort.Slice(d.Warnings, func(i, j int) bool { return d.Warnings[i].Time.After(d.Warnings[j].Time) })
 	return d
 }

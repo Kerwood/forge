@@ -28,6 +28,7 @@ var (
 	ClusterGVK          = schema.GroupVersionKind{Group: "cluster.x-k8s.io", Version: "v1beta2", Kind: "Cluster"}
 	MachineGVK          = schema.GroupVersionKind{Group: "cluster.x-k8s.io", Version: "v1beta2", Kind: "Machine"}
 	HelmReleaseProxyGVK = schema.GroupVersionKind{Group: "addons.cluster.x-k8s.io", Version: "v1alpha1", Kind: "HelmReleaseProxy"}
+	HelmChartProxyGVK   = schema.GroupVersionKind{Group: "addons.cluster.x-k8s.io", Version: "v1alpha1", Kind: "HelmChartProxy"}
 	ProxmoxMachineGVK   = schema.GroupVersionKind{Group: "infrastructure.cluster.x-k8s.io", Version: "v1alpha2", Kind: "ProxmoxMachine"}
 
 	watched = []schema.GroupVersionKind{ClusterGVK, MachineGVK, HelmReleaseProxyGVK, ProxmoxMachineGVK}
@@ -51,6 +52,8 @@ type Kube struct {
 	remotes *remotes
 	// ciliumRestarts guards the Cilium operator restarts, see ciliumrestart.go.
 	ciliumRestarts ciliumRestarts
+	// addonReadiness notices add-ons becoming Ready, see nudge.go.
+	addonReadiness addonReadiness
 }
 
 func New(cfg *rest.Config, conf config.Config, b *broker.Broker, log logr.Logger) (*Kube, error) {
@@ -89,6 +92,9 @@ func (k *Kube) Start(ctx context.Context) error {
 	if err := k.migrateLegacyKeys(ctx); err != nil {
 		return fmt.Errorf("migrating capi-console keys: %w", err)
 	}
+	if err := k.addGatewayAnnotations(ctx); err != nil {
+		return fmt.Errorf("adding the gateway annotations: %w", err)
+	}
 	for _, gvk := range watched {
 		inf, err := k.cache.GetInformer(ctx, newObject(gvk))
 		if err != nil {
@@ -100,6 +106,9 @@ func (k *Kube) Start(ctx context.Context) error {
 			UpdateFunc: func(_, obj any) { k.changed(ctx, obj, isCluster) },
 			DeleteFunc: func(obj any) {
 				k.publish(obj, isCluster)
+				if u := asUnstructured(obj); u != nil && u.GetKind() == HelmReleaseProxyGVK.Kind {
+					k.addonReadiness.forget(u.GetNamespace() + "/" + u.GetName())
+				}
 				if isCluster {
 					if u := asUnstructured(obj); u != nil {
 						k.remotes.sync(ctx, u, true)
@@ -168,6 +177,8 @@ func (k *Kube) changed(ctx context.Context, obj any, isCluster bool) {
 		if u := asUnstructured(obj); u != nil {
 			k.remotes.sync(ctx, u, false)
 		}
+	} else if u := asUnstructured(obj); u != nil && u.GetKind() == HelmReleaseProxyGVK.Kind {
+		go k.addonChanged(ctx, u)
 	}
 }
 

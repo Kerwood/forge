@@ -64,9 +64,25 @@ spec:
                   name: forge-netbird
                   key: api-key
                   optional: true
+            # Optional: HTTPS on the clusters' Gateways, with Let's Encrypt
+            # certificates. A Cloudflare token for the DNS zone's domain:
+            # kubectl -n forge create secret generic forge-cloudflare --from-literal=api-token=<token>
+            - name: CLOUDFLARE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: forge-cloudflare
+                  key: api-token
+                  optional: true
           ports:
             - name: http
               containerPort: 8080
+            # DNS for dns.zone, see the forge-dns Service.
+            - name: dns-udp
+              containerPort: 8053
+              protocol: UDP
+            - name: dns-tcp
+              containerPort: 8053
+              protocol: TCP
           readinessProbe:
             httpGet:
               path: /healthz
@@ -102,3 +118,31 @@ spec:
     - name: http
       port: 80
       targetPort: http
+---
+# Forge's DNS server, for the zone in dns.zone, on port 30053 of every node.
+# Forward the zone to it from the local DNS server, e.g. in CoreDNS:
+#
+#   k8s.tunnelr.net {
+#       forward . <node IP>:30053
+#       cache 30
+#   }
+apiVersion: v1
+kind: Service
+metadata:
+  name: forge-dns
+  namespace: forge
+spec:
+  type: NodePort
+  selector:
+    app: forge
+  ports:
+    - name: dns-udp
+      port: 53
+      targetPort: dns-udp
+      protocol: UDP
+      nodePort: 30053
+    - name: dns-tcp
+      port: 53
+      targetPort: dns-tcp
+      protocol: TCP
+      nodePort: 30053

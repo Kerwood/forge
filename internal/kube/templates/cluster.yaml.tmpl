@@ -1,7 +1,7 @@
 {{- /*
 The CAPI resources of one cluster, the same as the homelab-1 files. Rendered
 with a kube.Params, and applied in the clusters namespace. Cilium is installed
-by the shared HelmChartProxy in helmchartproxy.yaml.tmpl.
+by the shared HelmChartProxy in addons.yaml.tmpl.
 */ -}}
 apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
@@ -12,8 +12,12 @@ metadata:
     cni: cilium
     forge/slot: "{{ .Slot.N }}"
   annotations:
-    # The LoadBalancer pool, read by the shared HelmChartProxy.
+    # The LoadBalancer pool, read by the shared HelmChartProxy: its first
+    # address for the default Gateway, the rest for other Services.
     forge/lb-cidr: {{ .Slot.LoadBalancer }}
+    forge/gateway-ip: {{ .Slot.GatewayIP }}
+    forge/lb-start: {{ .Slot.ServicesStart }}
+    forge/lb-stop: {{ .Slot.ServicesStop }}
 spec:
   controlPlaneRef:
     apiGroup: controlplane.cluster.x-k8s.io

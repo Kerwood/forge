@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"github.com/kerwood/forge/components/tooltip"
 	"strings"
 
 	"github.com/kerwood/forge/components/alertdialog"
@@ -246,7 +247,7 @@ templ addonTable(c *kube.ClusterView) {
 			for _, a := range c.Addons {
 				@table.Row() {
 					@cell() {
-						<span class="font-medium">{ a.Name }</span>
+						@addonName(a)
 					}
 					@cell() {
 						<span class="text-muted-foreground">{ orDash(a.Chart) }</span>
@@ -546,7 +547,15 @@ func ciliumTitle(c *kube.ClusterView) string {
 }
 
 func ciliumSubs(c *kube.ClusterView) []string {
-	return []string{"LB pool " + orDash(c.LoadBalancer)}
+	subs := []string{"LB pool " + orDash(c.LoadBalancer)}
+	if c.GatewayIP != "" {
+		gw := "Gateway " + c.GatewayIP
+		if c.GatewayHostname != "" {
+			gw += ", " + c.GatewayHostname
+		}
+		subs = append(subs, gw)
+	}
+	return subs
 }
 
 // memory is like "4 GB", or "1.5 GB".
@@ -612,5 +621,19 @@ func bgpTone(state string) string {
 	default:
 		// active, connect, opensent, openconfirm: trying to connect.
 		return "warn"
+	}
+}
+
+// addonName is an add-on's name, with what it installs on hover.
+templ addonName(a kube.Addon) {
+	if a.Description == "" {
+		<span class="font-medium">{ a.Name }</span>
+	} else {
+		@tooltip.Tooltip() {
+			<span class="cursor-help font-medium underline decoration-muted-foreground/50 decoration-dotted underline-offset-4" tabindex="0" { tooltip.Trigger(ctx)... }>{ a.Name }</span>
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight}) {
+				{ a.Description }
+			}
+		}
 	}
 }

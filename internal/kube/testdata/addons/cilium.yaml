@@ -14,17 +14,27 @@ spec:
   releaseName: cilium
   namespace: kube-system
   # Change this to upgrade Cilium on every matching cluster.
-  version: 1.0.3
+  version: 1.0.4
   options:
     wait: true
     timeout: 10m
   # Go template, rendered per cluster before it is passed to Helm as values.
   valuesTemplate: |
-    # Every LoadBalancer Service gets an IP from this pool.
+    # The pool's first address is kept for the default Gateway Forge
+    # creates in the cluster, and the rest goes to every other Service.
     loadBalancerIPPools:
       - name: lb-pool
+        ranges:
+          - start: {{ index .Cluster.metadata.annotations "forge/lb-start" }}
+            stop: {{ index .Cluster.metadata.annotations "forge/lb-stop" }}
+      - name: gateway
         cidrs:
-          - {{ index .Cluster.metadata.annotations "forge/lb-cidr" }}
+          - {{ index .Cluster.metadata.annotations "forge/gateway-ip" }}/32
+        allowFirstLastIPs: true
+        serviceSelector:
+          matchLabels:
+            io.kubernetes.service.namespace: gateway
+            io.kubernetes.service.name: cilium-gateway-default
 
     bgp:
       localASN: 64513 # The cluster's AS

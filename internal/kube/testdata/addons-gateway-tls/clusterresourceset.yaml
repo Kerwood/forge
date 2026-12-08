@@ -1,0 +1,13 @@
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: cloudflare
+spec:
+  clusterSelector:
+    matchExpressions:
+    - key: forge/slot
+      operator: Exists
+  resources:
+  - kind: Secret
+    name: cloudflare-api-token
+  strategy: Reconcile

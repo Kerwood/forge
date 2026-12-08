@@ -42,7 +42,41 @@ const (
 	// HelmChartProxy reads the annotation for the cluster's LoadBalancer pool.
 	SlotLabel              = "forge/slot"
 	LoadBalancerAnnotation = "forge/lb-cidr"
+	// The pool's first address is kept for the cluster's default Gateway, and
+	// the rest goes to other Services: the shared HelmChartProxy reads these
+	// annotations to make Cilium's two pools, see gateway.go.
+	GatewayIPAnnotation     = "forge/gateway-ip"
+	ServicesStartAnnotation = "forge/lb-start"
+	ServicesStopAnnotation  = "forge/lb-stop"
 )
+
+// LoadBalancerAddresses splits a LoadBalancer pool: its first usable address
+// for the default Gateway, and the range after it, up to the last usable
+// address, for other Services. The network and broadcast addresses are left
+// out, as Cilium does by default.
+func LoadBalancerAddresses(pool netip.Prefix) (gateway, start, stop netip.Addr, err error) {
+	pool = pool.Masked()
+	if !pool.Addr().Is4() || pool.Bits() > 29 {
+		return gateway, start, stop, fmt.Errorf("the LoadBalancer pool %s is not an IPv4 network of at least 8 addresses", pool)
+	}
+	first := toUint(pool.Addr())
+	last := first + 1<<(32-pool.Bits()) - 1
+	return fromUint(first + 1), fromUint(first + 2), fromUint(last - 1), nil
+}
+
+// lbAnnotations are the annotations a Cluster gets for its LoadBalancer pool.
+func lbAnnotations(pool netip.Prefix) (map[string]string, error) {
+	gw, start, stop, err := LoadBalancerAddresses(pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{
+		LoadBalancerAnnotation:  pool.Masked().String(),
+		GatewayIPAnnotation:     gw.String(),
+		ServicesStartAnnotation: start.String(),
+		ServicesStopAnnotation:  stop.String(),
+	}, nil
+}
 
 type Slot struct {
 	N            int
@@ -51,6 +85,10 @@ type Slot struct {
 	NodeIPStart  netip.Addr
 	NodeIPEnd    netip.Addr
 	LoadBalancer netip.Prefix
+	// The LoadBalancer pool split, see LoadBalancerAddresses.
+	GatewayIP     netip.Addr
+	ServicesStart netip.Addr
+	ServicesStop  netip.Addr
 }
 
 // AllSlots returns every usable slot of the node network.
@@ -82,14 +120,21 @@ func SlotFor(cfg config.Config, n int) (Slot, error) {
 	}
 	network := netip.PrefixFrom(gw, cfg.Network.Prefix).Masked()
 	base := toUint(network.Addr()) + uint32(n*slotSize)
-	lb := toUint(lbBase) + uint32((n-1)*256)
+	lb := netip.PrefixFrom(fromUint(toUint(lbBase)+uint32((n-1)*256)), 24).Masked()
+	gateway, start, stop, err := LoadBalancerAddresses(lb)
+	if err != nil {
+		return Slot{}, err
+	}
 	return Slot{
-		N:            n,
-		Block:        netip.PrefixFrom(fromUint(base), slotPrefix),
-		VIP:          fromUint(base + 1),
-		NodeIPStart:  fromUint(base + 2),
-		NodeIPEnd:    fromUint(base + slotSize - 2),
-		LoadBalancer: netip.PrefixFrom(fromUint(lb), 24).Masked(),
+		N:             n,
+		Block:         netip.PrefixFrom(fromUint(base), slotPrefix),
+		VIP:           fromUint(base + 1),
+		NodeIPStart:   fromUint(base + 2),
+		NodeIPEnd:     fromUint(base + slotSize - 2),
+		LoadBalancer:  lb,
+		GatewayIP:     gateway,
+		ServicesStart: start,
+		ServicesStop:  stop,
 	}, nil
 }
 

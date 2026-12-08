@@ -25,7 +25,7 @@ func forgeMeta(extra map[string]any) map[string]any {
 func list(objs ...*unstructured.Unstructured) []*unstructured.Unstructured { return objs }
 
 func TestDemoView(t *testing.T) {
-	if v := demoView(nil, nil, nil); v.Deployed || v.Gateway || v.NetBird || v.Removing {
+	if v := demoView(nil, nil, nil, nil); v.Deployed || v.Gateway || v.NetBird || v.Removing {
 		t.Errorf("nothing deployed: got %+v", v)
 	}
 
@@ -45,6 +45,7 @@ func TestDemoView(t *testing.T) {
 				"type": "Ready", "status": "False", "reason": "NoLoadBalancerIP", "message": "No IP yet.",
 			}}},
 		})),
+		nil,
 	)
 	want := DemoView{
 		Deployed: true, Ready: true,
@@ -63,7 +64,7 @@ func TestDemoViewIgnoresObjectsForgeDidntMake(t *testing.T) {
 		"metadata": map[string]any{"name": "whoami"},
 		"status":   map[string]any{"availableReplicas": int64(1)},
 	})
-	if v := demoView(list(theirs), list(theirs), list(theirs)); v.Deployed || v.Gateway || v.NetBird {
+	if v := demoView(list(theirs), list(theirs), list(theirs), list(theirs)); v.Deployed || v.Gateway || v.NetBird {
 		t.Errorf("got %+v, want nothing", v)
 	}
 }
@@ -72,17 +73,17 @@ func TestDemoViewRemoving(t *testing.T) {
 	deleting := forgeMeta(map[string]any{"deletionTimestamp": "2026-12-07T20:00:00Z"})
 	// The Deployment is deleted in the foreground, and stays until its pod is
 	// gone: removing, not starting.
-	v := demoView(list(obj(map[string]any{"metadata": deleting})), nil, nil)
+	v := demoView(list(obj(map[string]any{"metadata": deleting})), nil, nil, nil)
 	if !v.Removing || v.Deployed {
 		t.Errorf("deployment: got %+v, want removing", v)
 	}
 	// The ProxyService waits for its NetBird service: removing, and off.
-	v = demoView(nil, nil, list(obj(map[string]any{"metadata": deleting, "spec": map[string]any{"domain": "x.example.com"}})))
+	v = demoView(nil, nil, list(obj(map[string]any{"metadata": deleting, "spec": map[string]any{"domain": "x.example.com"}})), nil)
 	if !v.Removing || v.NetBird {
 		t.Errorf("proxy: got %+v, want removing and off", v)
 	}
 	// A Gateway being deleted counts as off.
-	v = demoView(nil, list(obj(map[string]any{"metadata": deleting})), nil)
+	v = demoView(nil, list(obj(map[string]any{"metadata": deleting})), nil, nil)
 	if !v.Removing || v.Gateway {
 		t.Errorf("gateway: got %+v, want removing and off", v)
 	}
@@ -97,7 +98,7 @@ func TestDemoViewStaleProxyStatus(t *testing.T) {
 			"type": "Ready", "status": "True", "reason": "Synced",
 		}}},
 	})
-	v := demoView(nil, nil, list(proxy))
+	v := demoView(nil, nil, list(proxy), nil)
 	if v.ProxyReady || v.ProxyReason != "" || v.Domain != "new.example.com" {
 		t.Errorf("got %+v, want not ready yet, without a reason", v)
 	}
@@ -123,5 +124,31 @@ func TestDemoOptionsValidate(t *testing.T) {
 	o.Validate()
 	if o.Domain != "whoami-apple.tunnelr.net" {
 		t.Errorf("domain not normalized: %q", o.Domain)
+	}
+}
+
+func TestDemoViewDefaultGateway(t *testing.T) {
+	route := func(name string, accepted string) *unstructured.Unstructured {
+		m := forgeMeta(nil)
+		m["name"] = name
+		return obj(map[string]any{
+			"metadata": m,
+			"spec":     map[string]any{"hostnames": []any{"whoami.kiwi.k8s.tunnelr.net"}},
+			"status": map[string]any{"parents": []any{map[string]any{
+				"parentRef":  map[string]any{"name": "default", "namespace": "gateway"},
+				"conditions": []any{map[string]any{"type": "Accepted", "status": accepted}},
+			}}},
+		})
+	}
+	v := demoView(nil, nil, nil, list(route("whoami-default", "True")))
+	if !v.DefaultGateway || !v.DefaultGatewayReady || v.DefaultGatewayHost != "whoami.kiwi.k8s.tunnelr.net" {
+		t.Errorf("accepted: got %+v", v)
+	}
+	if v := demoView(nil, nil, nil, list(route("whoami-default", "False"))); !v.DefaultGateway || v.DefaultGatewayReady {
+		t.Errorf("not accepted yet: got %+v", v)
+	}
+	// The route on the demo's own Gateway isn't this one.
+	if v := demoView(nil, nil, nil, list(route("whoami", "True"))); v.DefaultGateway {
+		t.Errorf("own route: got %+v", v)
 	}
 }

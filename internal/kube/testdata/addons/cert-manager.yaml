@@ -3,20 +3,26 @@ kind: HelmChartProxy
 metadata:
   name: cert-manager
 spec:
+  chartName: cert-manager
   clusterSelector:
     matchExpressions:
-      - key: forge/slot
-        operator: Exists
-  repoURL: https://charts.jetstack.io
-  chartName: cert-manager
-  releaseName: cert-manager
+    - key: forge/slot
+      operator: Exists
   namespace: cert-manager
-  version: v1.21.3
   options:
-    wait: true
-    timeout: 10m
     install:
       createNamespace: true
+    timeout: 10m
+    wait: true
+  releaseName: cert-manager
+  repoURL: https://charts.jetstack.io
   valuesTemplate: |
     crds:
       enabled: true
+    # Check DNS-01 challenges in public DNS. The cluster's own DNS ends at the
+    # local DNS server, which sends Forge's zone to Forge, and Forge has no
+    # TXT records.
+    extraArgs:
+      - --dns01-recursive-nameservers-only
+      - --dns01-recursive-nameservers=1.1.1.1:53,1.0.0.1:53
+  version: v1.21.3

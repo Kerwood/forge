@@ -27,8 +27,8 @@ templ DemoRemoveDialog(name string) {
 					Remove the Gateway & Proxy test?
 				}
 				@alertdialog.Description() {
-					This removes the whoami app, its Gateway and its NetBird Proxy service from
-					the <strong class="font-medium text-foreground">default</strong> namespace of { name }.
+					This removes the whoami app, its Gateway, its route on the default Gateway and
+					its NetBird Proxy service from the <strong class="font-medium text-foreground">default</strong> namespace of { name }.
 				}
 			}
 			<form id="demo-remove-form" hx-post={ clusterURL(name) + "/demo/remove" } hx-target="#demo-remove-error" hx-disabled-elt="#demo-remove-submit">
@@ -100,6 +100,16 @@ templ DemoCard(name string, c *kube.ClusterView) {
 							@demoLink("http://" + d.GatewayAddress)
 						}
 					</dd>
+					<dt class="text-muted-foreground">Default Gateway</dt>
+					<dd class="flex items-center gap-2">
+						if !d.DefaultGateway {
+							<span class="text-muted-foreground">Off</span>
+						} else if !d.DefaultGatewayReady {
+							@provisioning()
+						} else {
+							@demoLink(defaultGatewayURL(d))
+						}
+					</dd>
 					<dt class="text-muted-foreground">NetBird Proxy</dt>
 					<dd class="flex items-center gap-2">
 						if !d.NetBird {
@@ -166,6 +176,42 @@ func demoButtonHint(d kube.DemoView, reachable bool) string {
 	}
 }
 
+// defaultGatewayURL is the demo's address on the default Gateway: HTTPS when
+// the Gateway has a certificate.
+func defaultGatewayURL(d kube.DemoView) string {
+	if d.DefaultGatewayTLS {
+		return "https://" + d.DefaultGatewayHost
+	}
+	return "http://" + d.DefaultGatewayHost
+}
+
+// defaultGatewayReady reports whether the default Gateway runs in the
+// cluster and has a hostname, which the Default Gateway option needs.
+func defaultGatewayReady(c *kube.ClusterView) bool {
+	if c.DemoHost == "" {
+		return false
+	}
+	for _, a := range c.Addons {
+		if a.Name == "Default Gateway" {
+			return a.Ready
+		}
+	}
+	return false
+}
+
+func defaultGatewayHelp(c *kube.ClusterView) string {
+	switch {
+	case c.DemoHost == "":
+		return "Not available: Forge has no DNS zone, so the default Gateway has no hostname."
+	case !defaultGatewayReady(c):
+		return "Not available: the Default Gateway add-on isn't ready in this cluster."
+	case c.Demo.DefaultGatewayTLS:
+		return "On " + c.DemoHost + ", through the cluster's shared Gateway, over HTTPS. Only on your network and NetBird."
+	default:
+		return "On " + c.DemoHost + ", through the cluster's shared Gateway, over HTTP. Only on your network and NetBird."
+	}
+}
+
 // netBirdProxyReady reports whether the NetBird proxy operator runs in the
 // cluster, which the NetBird option needs.
 func netBirdProxyReady(c *kube.ClusterView) bool {
@@ -224,7 +270,9 @@ templ DemoDialogBody(name string, c *kube.ClusterView) {
 		}
 	}
 	<form id="demo-form" class="grid gap-4" hx-post={ clusterURL(name) + "/demo" } hx-target="#demo-error" hx-disabled-elt="#demo-submit">
-		@demoCheckbox("gateway", "Cilium Gateway", "On the Gateway's LoadBalancer IP, over plain HTTP.", !d.Deployed || d.Gateway, true, "")
+		@demoCheckbox("gateway", "Cilium Gateway", "A Gateway of its own, on its own LoadBalancer IP, over plain HTTP.", !d.Deployed || d.Gateway, true, "")
+		{{ defaultGateway := defaultGatewayReady(c) }}
+		@demoCheckbox("defaultgateway", "Default Gateway", defaultGatewayHelp(c), defaultGateway && (!d.Deployed || d.DefaultGateway), defaultGateway, "")
 		// The domain is only used for the NetBird proxy, so the checkbox
 		// enables and disables it, see static/console.js.
 		@demoCheckbox("netbird", "NetBird Proxy", netbirdHelp(netbird), netbirdChecked, netbird, "demo-domain")

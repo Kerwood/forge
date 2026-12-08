@@ -54,9 +54,63 @@ func TestRenderAddons(t *testing.T) {
 	compare(t, objs, "testdata/addons/*.yaml")
 }
 
+// With a Cloudflare token, the Gateway serves HTTPS, and the token is copied
+// into every cluster.
+func TestRenderAddonsGatewayTLS(t *testing.T) {
+	cfg := config.Default()
+	cfg.Gateway.CloudflareAPIToken = `cf_token"with: yaml`
+	objs, err := RenderAddons(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gateway []*unstructured.Unstructured
+	for _, u := range objs {
+		if u.GetName() == "gateway" || u.GetName() == "cloudflare" || u.GetName() == "cloudflare-api-token" {
+			gateway = append(gateway, u)
+		}
+	}
+	compare(t, gateway, "testdata/addons-gateway-tls/*.yaml")
+
+	// Without a DNS zone there is no hostname, so no certificate either.
+	cfg.DNS.Zone = ""
+	objs, err = RenderAddons(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range objs {
+		if u.GetName() == "cloudflare" || strings.Contains(str(u, "spec", "valuesTemplate"), "tls:") || strings.Contains(str(u, "spec", "valuesTemplate"), "hostname") {
+			t.Errorf("%s %s: want no TLS or hostname without a zone", u.GetKind(), u.GetName())
+		}
+	}
+}
+
+// NetBird's own operator is off by default: only the proxy operator and the
+// key it reads are installed.
+func TestRenderAddonsNetBirdWithoutOperator(t *testing.T) {
+	cfg := config.Default()
+	cfg.NetBird.APIKey = "nbp_key"
+	objs, err := RenderAddons(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, u := range objs {
+		got[u.GetKind()+"/"+u.GetName()] = true
+	}
+	for _, want := range []string{"Secret/netbird-api-key", "ClusterResourceSet/netbird", "HelmChartProxy/netbird-proxy-operator"} {
+		if !got[want] {
+			t.Errorf("want %s", want)
+		}
+	}
+	if got["HelmChartProxy/netbird"] {
+		t.Error("want no HelmChartProxy for NetBird's operator")
+	}
+}
+
 func TestRenderAddonsNetBird(t *testing.T) {
 	cfg := config.Default()
 	cfg.NetBird.APIKey = `nbp_key"with: yaml`
+	cfg.NetBird.Operator.Enabled = true
 	cfg.NetBird.DNSZone = "k8s.example.internal"
 	objs, err := RenderAddons(cfg)
 	if err != nil {
