@@ -15,10 +15,10 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	"github.com/kerwood/capi-console/internal/broker"
-	"github.com/kerwood/capi-console/internal/config"
-	"github.com/kerwood/capi-console/internal/kube"
-	"github.com/kerwood/capi-console/internal/web"
+	"github.com/kerwood/forge/internal/broker"
+	"github.com/kerwood/forge/internal/config"
+	"github.com/kerwood/forge/internal/kube"
+	"github.com/kerwood/forge/internal/web"
 )
 
 func main() {
@@ -40,7 +40,7 @@ func main() {
 }
 
 func run(addr, configPath string) error {
-	log := ctrl.Log.WithName("capi-console")
+	log := ctrl.Log.WithName("forge")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

@@ -2,15 +2,27 @@ package views
 
 import (
 	"fmt"
+	"strings"
 
-	"github.com/kerwood/capi-console/internal/kube"
+	"github.com/kerwood/forge/components/alertdialog"
+	"github.com/kerwood/forge/components/badge"
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/card"
+	"github.com/kerwood/forge/components/icon"
+	"github.com/kerwood/forge/components/input"
+	"github.com/kerwood/forge/components/label"
+	"github.com/kerwood/forge/components/spinner"
+	"github.com/kerwood/forge/components/table"
+	"github.com/kerwood/forge/internal/kube"
 )
 
+const deleteDialogID = "delete-dialog"
+
 // ClusterPage shows one cluster. The detail section is replaced on every
-// "cluster" event from /events?cluster=namespace/name.
+// "cluster" event from /events?cluster=name.
 templ ClusterPage(name string, c *kube.ClusterView) {
 	@Layout(name) {
-		<div class="narrow wide" hx-ext="sse" sse-connect={ "/events?cluster=" + name }>
+		<div class="mx-auto max-w-6xl" hx-ext="sse" sse-connect={ "/events?cluster=" + name }>
 			<div sse-swap="cluster">
 				@ClusterDetail(name, c)
 			</div>
@@ -18,136 +30,549 @@ templ ClusterPage(name string, c *kube.ClusterView) {
 		// Outside the part the live updates replace, so an update doesn't
 		// close the dialog while someone is typing.
 		@DeleteDialog(name)
+		if c != nil {
+			@DemoDialog(name, c)
+			@DemoRemoveDialog(name)
+			@ScaleDialog(name, c)
+			@HADialog(name, c)
+			@UpgradeDialog(name, c)
+		}
 	}
 }
 
 // DeleteDialog asks for the word "delete" before a cluster is deleted. The
 // server checks the word too.
 templ DeleteDialog(name string) {
-	<dialog id="delete-dialog" onclose="this.querySelector('form').reset(); this.querySelector('[type=submit]').disabled = true">
-		<article>
-			<header>
-				<h3>Delete { name }?</h3>
-			</header>
-			<p>
-				This deletes the cluster and all its VMs. Anything running in it is lost,
-				and it can't be undone.
-			</p>
-			<form id="delete-form" hx-post={ clusterURL(name) + "/delete" } hx-disabled-elt="find [type=submit]">
-				<label>
-					Type <strong>delete</strong> to confirm
-					<input
-						name="confirm"
-						autocomplete="off"
-						spellcheck="false"
-						required
-						oninput="this.closest('dialog').querySelector('[type=submit]').disabled = this.value !== 'delete'"
-					/>
-				</label>
+	@alertdialog.AlertDialog(alertdialog.Props{ID: deleteDialogID}) {
+		@alertdialog.Content() {
+			@alertdialog.Header() {
+				@alertdialog.Title() {
+					Delete { name }?
+				}
+				@alertdialog.Description() {
+					This deletes the cluster and all its VMs. Anything running in it is lost,
+					and it can't be undone.
+				}
+			}
+			<form id="delete-form" class="grid gap-2" hx-post={ clusterURL(name) + "/delete" } hx-disabled-elt="#delete-submit">
+				@label.Label(label.Props{For: "delete-confirm"}) {
+					<span>Type <strong>delete</strong> to confirm</span>
+				}
+				@input.Input(input.Props{
+					ID:       "delete-confirm",
+					Name:     "confirm",
+					Required: true,
+					Attributes: templ.Attributes{
+						"autocomplete":      "off",
+						"spellcheck":        "false",
+						"data-confirm-word": "delete", // See static/console.js.
+					},
+				})
 			</form>
-			<footer>
-				<button type="button" class="secondary" onclick="this.closest('dialog').close()">Cancel</button>
-				<button type="submit" form="delete-form" class="danger" disabled>Delete cluster</button>
-			</footer>
-		</article>
-	</dialog>
+			@alertdialog.Footer() {
+				@alertdialog.Cancel() {
+					Cancel
+				}
+				@button.Button(button.Props{ID: "delete-submit", Type: button.TypeSubmit, Form: "delete-form", Variant: button.VariantDestructive, Disabled: true}) {
+					Delete cluster
+				}
+			}
+		}
+	}
 }
 
 templ ClusterDetail(name string, c *kube.ClusterView) {
 	if c == nil {
-		<article>
-			<h2>{ name }</h2>
-			<p>The cluster doesn't exist, or it has been deleted.</p>
-			<a href="/" role="button" class="secondary">Back to clusters</a>
-		</article>
+		@card.Card(card.Props{Class: "mx-auto max-w-md text-center"}) {
+			@card.Header() {
+				@card.Title() {
+					{ name }
+				}
+				@card.Description() {
+					The cluster doesn't exist, or it has been deleted.
+				}
+			}
+			@card.Content() {
+				@button.Button(button.Props{Href: "/", Variant: button.VariantOutline}) {
+					Back to clusters
+				}
+			}
+		}
 	} else {
-		<div class="title">
-			<h2>{ c.Name }</h2>
+		<div class="mb-6 flex items-center justify-between gap-4">
+			<h1 class="text-3xl font-semibold tracking-tight">{ c.Name }</h1>
 			@StatusBadge(c.Status)
 		</div>
 		if c.Message != "" {
-			<article class="message"><small>{ c.Message }</small></article>
+			<div class={ "mb-6 rounded-lg border px-4 py-3 text-sm " + tone("bad") }>{ c.Message }</div>
 		}
-		<div class="grid stats">
-			<article>
-				<header>Control plane</header>
-				<strong>{ fmt.Sprintf("%d/%d", c.ControlPlaneReady, c.ControlPlaneDesired) }</strong> ready
-			</article>
-			<article>
-				<header>Workers</header>
-				<strong>{ fmt.Sprintf("%d/%d", c.WorkersReady, c.WorkersDesired) }</strong> ready
-			</article>
-			<article>
-				<header>Kubernetes API</header>
-				<strong>{ orDash(c.Endpoint) }</strong>
-				<br/>
-				<small class="muted">{ orDash(c.Version) }</small>
-			</article>
-			<article>
-				<header>Cilium</header>
-				if c.CiliumReady {
-					<strong>Ready</strong>
-				} else {
-					<strong class="muted">Not ready</strong>
-				}
-				<br/>
-				<small class="muted">LB pool { orDash(c.LoadBalancer) }</small>
-			</article>
+		<div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+			@stat(icon.Cpu(icon.Props{Size: 14}), "Control plane", fmt.Sprintf("%d/%d", c.ControlPlaneReady, c.ControlPlaneDesired), controlPlaneSubs(c), HAAction(name, c))
+			@stat(icon.Server(icon.Props{Size: 14}), "Workers", fmt.Sprintf("%d/%d", c.WorkersReady, c.WorkersDesired), []string{"ready"}, WorkersAction(name, c))
+			@stat(icon.Network(icon.Props{Size: 14}), "Kubernetes API", orDash(c.Endpoint), apiSubs(c), UpgradeAction(name, c))
+			@stat(icon.Hexagon(icon.Props{Size: 14}), ciliumTitle(c), addonState(c.Cilium), ciliumSubs(c), nil)
 		</div>
-		<h3>Machines</h3>
-		<table class="striped">
-			<thead>
-				<tr>
-					<th>Name</th>
-					<th>Role</th>
-					<th>Phase</th>
-					<th>Ready</th>
-					<th>IP</th>
-					<th>Version</th>
-					<th>BGP</th>
-				</tr>
-			</thead>
-			<tbody>
-				if len(c.Machines) == 0 {
-					<tr><td colspan="7">No machines yet.</td></tr>
+		@card.Card(card.Props{Class: "mb-6 gap-0 overflow-hidden py-0"}) {
+			<div class="border-b border-border px-5 py-3.5">
+				<h2 class="font-medium">Machines</h2>
+			</div>
+			@table.Table() {
+				@table.Header(table.HeaderProps{Class: "bg-muted/40"}) {
+					@table.Row() {
+						@head("Name")
+						@head("Role")
+						@head("Phase")
+						@head("Ready")
+						@head("IP")
+						@head("Version")
+						@head("BGP")
+					}
 				}
-				for _, m := range c.Machines {
-					<tr>
-						<td>{ m.Name }</td>
-						<td>{ m.Role }</td>
-						<td title={ "CAPI phase: " + orDash(m.Phase) }>{ phaseLabel(m.Phase) }</td>
-						<td>
-							if m.Ready {
-								<span class="ok-text">Ready</span>
-							} else {
-								<span class="muted" title={ m.Message }>Not ready</span>
+				@table.Body() {
+					if len(c.Machines) == 0 {
+						@table.Row() {
+							@table.Cell(table.CellProps{Class: "py-8 text-center text-muted-foreground", Attributes: templ.Attributes{"colspan": "7"}}) {
+								No machines yet.
 							}
-						</td>
-						<td>{ orDash(m.Address) }</td>
-						<td>{ orDash(m.Version) }</td>
-						<td>
-							if m.BGP != "" {
-								<span class={ "badge", bgpClass(m.BGP) } title={ m.BGPPeers }>{ m.BGP }</span>
-							} else if m.Role == "worker" && c.BGPState == kube.RemoteUnavailable {
-								<span class="muted" title={ c.BGPError }>unavailable</span>
-							} else {
-								–
-							}
-						</td>
-					</tr>
+						}
+					}
+					for _, m := range c.Machines {
+						@MachineRow(c, m)
+					}
 				}
-			</tbody>
-		</table>
-		<div class="actions">
-			if c.ControlPlaneReady > 0 {
-				<a href={ templ.SafeURL(clusterURL(name) + "/kubeconfig") } role="button" class="secondary" download>Download kubeconfig</a>
-				<a href={ templ.SafeURL(clusterURL(name) + "/talosconfig") } role="button" class="secondary" download>Download talosconfig</a>
 			}
+		}
+		@Addons(c)
+		@DemoCard(name, c)
+		@Warnings(c)
+		<div class="flex flex-wrap items-center gap-2">
+			@downloadButton(clusterURL(name)+"/kubeconfig", "kubeconfig", c.Kubeconfig, "Available once the control plane is up.")
+			@downloadButton(clusterURL(name)+"/talosconfig", "talosconfig", c.Talosconfig, "Available once the machine configs are generated.")
 			if c.Status != kube.StatusDeleting {
-				<button class="danger" onclick="document.getElementById('delete-dialog').showModal()">Delete cluster</button>
+				@button.Button(button.Props{Variant: button.VariantDestructive, Class: "ml-auto", Attributes: alertdialog.TriggerFor(deleteDialogID)}) {
+					@icon.Trash2(icon.Props{Attributes: templ.Attributes{"data-icon": "inline-start"}})
+					Delete cluster
+				}
 			}
 		</div>
 	}
+}
+
+// downloadButton downloads a config file, or is disabled with a hint until
+// the file exists. The hint is on a wrapper, since a disabled button gets no
+// mouse events.
+templ downloadButton(href, label string, ready bool, hint string) {
+	<span
+		if !ready {
+			title={ hint }
+		}
+	>
+		@button.Button(button.Props{Href: href, Variant: button.VariantOutline, Disabled: !ready, Attributes: templ.Attributes{"download": true}}) {
+			@icon.Download(icon.Props{Attributes: templ.Attributes{"data-icon": "inline-start"}})
+			{ label }
+		}
+	</span>
+}
+
+// Addons lists the add-ons the shared HelmChartProxies install, with the
+// software version and the state of each release. Collapsed by default,
+// like the warnings, with a count of the ready ones in the header.
+templ Addons(c *kube.ClusterView) {
+	@card.Card(card.Props{Class: "mb-6 gap-0 overflow-hidden py-0"}) {
+		<div
+			class="flex cursor-pointer items-center justify-between gap-4 px-5 py-3.5 select-none"
+			data-section="addons"
+			role="button"
+			tabindex="0"
+			aria-expanded="false"
+		>
+			<h2 class="flex items-center gap-2 font-medium">
+				<span class="text-muted-foreground transition-transform" aria-hidden="true" data-chevron>
+					@icon.ChevronRight(icon.Props{Size: 16})
+				</span>
+				Add-ons
+				{{ ready, installed := addonCounts(c.Addons) }}
+				if installed > 0 {
+					@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(addonCountTone(ready, installed))}) {
+						{ fmt.Sprintf("%d/%d ready", ready, installed) }
+					}
+				}
+			</h2>
+		</div>
+		<div class="border-t border-border" data-section-body="addons">
+			@addonTable(c)
+		</div>
+	}
+}
+
+func addonCounts(addons []kube.Addon) (ready, installed int) {
+	for _, a := range addons {
+		if a.Installed {
+			installed++
+			if a.Ready {
+				ready++
+			}
+		}
+	}
+	return ready, installed
+}
+
+func addonCountTone(ready, installed int) string {
+	if ready == installed {
+		return "ok"
+	}
+	return "busy"
+}
+
+templ addonTable(c *kube.ClusterView) {
+	@table.Table(table.Props{Class: "table-fixed"}) {
+		<colgroup>
+			<col style="width: 22%"/>
+			<col style="width: 26%"/>
+			<col style="width: 16%"/>
+			<col style="width: 18%"/>
+			<col style="width: 18%"/>
+		</colgroup>
+		@table.Header(table.HeaderProps{Class: "bg-muted/40"}) {
+			@table.Row() {
+				@head("Name")
+				@head("Chart")
+				@head("Version")
+				@head("Namespace")
+				@head("Status")
+			}
+		}
+		@table.Body() {
+			for _, a := range c.Addons {
+				@table.Row() {
+					@cell() {
+						<span class="font-medium">{ a.Name }</span>
+					}
+					@cell() {
+						<span class="text-muted-foreground">{ orDash(a.Chart) }</span>
+					}
+					@cell() {
+						<span class="tabular-nums">{ orDash(a.Version) }</span>
+					}
+					@cell() {
+						<span class="font-mono text-xs text-muted-foreground">{ orDash(a.Namespace) }</span>
+					}
+					@cell() {
+						@addonBadge(a)
+					}
+				}
+			}
+		}
+	}
+}
+
+// addonBadge is the state of an add-on's release.
+templ addonBadge(a kube.Addon) {
+	{{ label, t := addonBadgeState(a) }}
+	@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(t)}) {
+		if t == "busy" {
+			@spinner.Spinner()
+		}
+		{ label }
+	}
+}
+
+func addonBadgeState(a kube.Addon) (label, tone string) {
+	switch {
+	case !a.Installed:
+		return "Not installed", "neutral"
+	case a.Ready:
+		return "Ready", "ok"
+	case a.Status == "failed":
+		return "Failed", "bad"
+	case a.Status == "pending-upgrade" || a.Status == "pending-rollback":
+		return "Upgrading", "busy"
+	default:
+		return "Installing", "busy"
+	}
+}
+
+// warningsNote says which warnings the card shows, when it isn't all of them.
+func warningsNote(c *kube.ClusterView) string {
+	since := !c.WarningsSince.IsZero()
+	switch {
+	case since && len(c.Warnings) > maxWarnings:
+		return fmt.Sprintf("The %d newest since the cluster became ready", maxWarnings)
+	case since:
+		return "Since the cluster became ready"
+	case len(c.Warnings) > maxWarnings:
+		return fmt.Sprintf("The %d newest", maxWarnings)
+	default:
+		return ""
+	}
+}
+
+// maxWarnings is how many warning events the cluster page shows.
+const maxWarnings = 10
+
+// Warnings shows the newest Warning events in the workload cluster. Events
+// expire after an hour in Kubernetes, so this is the recent trouble. The card
+// collapses to its header: static/console.js toggles it and remembers it.
+templ Warnings(c *kube.ClusterView) {
+	@card.Card(card.Props{Class: "mb-6 gap-0 overflow-hidden py-0"}) {
+		<div
+			class="flex cursor-pointer items-center justify-between gap-4 px-5 py-3.5 select-none"
+			data-section="warnings"
+			role="button"
+			tabindex="0"
+			aria-expanded="false"
+		>
+			<h2 class="flex items-center gap-2 font-medium">
+				<span class="text-muted-foreground transition-transform" aria-hidden="true" data-chevron>
+					@icon.ChevronRight(icon.Props{Size: 16})
+				</span>
+				Warnings
+				if len(c.Warnings) > 0 {
+					@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone("warn")}) {
+						{ fmt.Sprint(len(c.Warnings)) }
+					}
+				}
+			</h2>
+			if note := warningsNote(c); note != "" {
+				<span class="text-xs text-muted-foreground">{ note }</span>
+			}
+		</div>
+		<div class="border-t border-border" data-section-body="warnings">
+			@warningList(c)
+		</div>
+	}
+}
+
+templ warningList(c *kube.ClusterView) {
+	switch  {
+		case c.BGPState == kube.RemoteUnavailable:
+			<p class="px-5 py-6 text-sm text-muted-foreground" title={ c.BGPError }>The cluster's API can't be reached.</p>
+		case c.BGPState == kube.RemoteNone || c.BGPState == kube.RemoteConnecting:
+			<p class="px-5 py-6 text-sm text-muted-foreground">Waiting for the cluster's API.</p>
+		case len(c.Warnings) == 0:
+			<p class="px-5 py-6 text-sm text-muted-foreground">
+				if c.WarningsSince.IsZero() {
+					No warnings in the last hour.
+				} else {
+					No warnings since the cluster became ready.
+				}
+			</p>
+		default:
+			<ul class="divide-y divide-border">
+				for i, e := range c.Warnings {
+					if i < maxWarnings {
+						<li class="grid grid-cols-[4rem_1fr] gap-x-4 px-5 py-3 text-sm">
+							<span class="text-muted-foreground tabular-nums" title={ e.Time.Local().Format("Jan 2 15:04:05") }>{ age(e.Time) }</span>
+							<div class="min-w-0">
+								<div class="flex flex-wrap items-baseline gap-x-2">
+									<span class="font-medium text-amber-400">{ e.Reason }</span>
+									<span class="text-muted-foreground">{ eventObject(e) }</span>
+									if e.Count > 1 {
+										<span class="text-xs text-muted-foreground tabular-nums">{ fmt.Sprintf("×%d", e.Count) }</span>
+									}
+								</div>
+								<p class="mt-0.5 break-words text-muted-foreground">{ e.Message }</p>
+							</div>
+						</li>
+					}
+				}
+			</ul>
+	}
+}
+
+// eventObject is like "Pod kube-system/cilium-59qv7".
+func eventObject(e kube.EventView) string {
+	name := e.Name
+	if e.Namespace != "" {
+		name = e.Namespace + "/" + name
+	}
+	return strings.TrimSpace(e.Kind + " " + name)
+}
+
+// MachineRow is a machine, and a details row below it that opens when the
+// row is clicked. static/console.js toggles it, and keeps it open across live
+// updates.
+templ MachineRow(c *kube.ClusterView, m kube.MachineView) {
+	@table.Row(table.RowProps{
+		Class: "cursor-pointer",
+		Attributes: templ.Attributes{
+			"data-machine":  m.Name,
+			"aria-expanded": "false",
+			"tabindex":      "0",
+		},
+	}) {
+		@cell() {
+			<div class="flex items-center gap-2">
+				<span class="text-muted-foreground transition-transform" aria-hidden="true" data-chevron>
+					@icon.ChevronRight(icon.Props{Size: 16})
+				</span>
+				<span class="font-medium">{ m.Name }</span>
+			</div>
+		}
+		@cell() {
+			<span class="text-muted-foreground">{ m.Role }</span>
+		}
+		@cell() {
+			{{ phase, step := phaseLabel(m.Phase) }}
+			<span title={ "CAPI phase: " + orDash(m.Phase) }>
+				{ phase }
+				if step != "" {
+					<span class="ml-0.5 text-xs text-muted-foreground tabular-nums">{ step }</span>
+				}
+			</span>
+		}
+		@cell() {
+			if m.Ready {
+				<span class="text-emerald-400">Ready</span>
+			} else {
+				<span class="text-muted-foreground" title={ m.Message }>Not ready</span>
+			}
+		}
+		@cell() {
+			<span class="font-mono text-xs">{ orDash(m.Address) }</span>
+		}
+		@cell() {
+			<span class="text-muted-foreground">{ orDash(m.Version) }</span>
+		}
+		@cell() {
+			if m.BGP != "" {
+				@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(bgpTone(m.BGP)), Attributes: templ.Attributes{"title": m.BGPPeers}}) {
+					{ m.BGP }
+				}
+			} else if m.Role == "worker" && c.BGPState == kube.RemoteUnavailable {
+				<span class="text-muted-foreground" title={ c.BGPError }>unavailable</span>
+			} else {
+				<span class="text-muted-foreground">–</span>
+			}
+		}
+	}
+	@table.Row(table.RowProps{Class: "bg-background/70 hover:bg-background/70", Attributes: templ.Attributes{"data-machine-details": m.Name}}) {
+		@table.Cell(table.CellProps{Class: "px-5 py-4 whitespace-normal", Attributes: templ.Attributes{"colspan": "7"}}) {
+			<div class="space-y-5 pl-6 text-sm">
+				// Allocatable CPU and memory sit right under the VM's vCPU and memory.
+				<dl class="grid grid-cols-2 gap-x-8 gap-y-2.5 sm:grid-cols-4">
+					@detail("VM") {
+						{ orZero(m.VMID, fmt.Sprint(m.VMID)) }
+					}
+					@detail("vCPU") {
+						{ orZero(m.Cores, fmt.Sprint(m.Cores)) }
+					}
+					@detail("Memory") {
+						{ orZero(m.MemoryMiB, memory(m.MemoryMiB)) }
+					}
+					@detail("Disk") {
+						{ orZero(m.DiskGB, fmt.Sprintf("%d GB", m.DiskGB)) }
+					}
+					@detail("Max pods") {
+						{ orDash(m.Capacity.MaxPods) }
+					}
+					@detail("Allocatable CPU") {
+						{ orDash(m.Capacity.CPU) }
+					}
+					@detail("Allocatable memory") {
+						{ orDash(m.Capacity.Memory) }
+					}
+				</dl>
+				<dl class="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
+					@detail("Talos") {
+						{ orDash(m.Talos) }
+					}
+					@detail("Kernel") {
+						{ orDash(m.Kernel) }
+					}
+					@detail("containerd") {
+						{ orDash(m.Containerd) }
+					}
+				</dl>
+			</div>
+		}
+	}
+}
+
+templ detail(label string) {
+	<div>
+		<dt class="text-xs text-muted-foreground">{ label }</dt>
+		<dd class="mt-0.5">
+			{ children... }
+		</dd>
+	</div>
+}
+
+// stat is one of the summary cards at the top of the cluster page.
+// stat is one of the summary cards. action, if not nil, is shown below the
+// text, like the scale buttons.
+templ stat(ic templ.Component, title, value string, subs []string, action templ.Component) {
+	@card.Card(card.Props{Size: card.SizeSm}) {
+		@card.Header() {
+			@card.Description(card.DescriptionProps{Class: "flex items-center gap-2"}) {
+				@ic
+				{ title }
+			}
+		}
+		@card.Content() {
+			<div class="text-2xl font-semibold tracking-tight tabular-nums">{ value }</div>
+			if action != nil {
+				// The action sits right of the text, on its first line.
+				<div class="mt-1 flex items-center justify-between gap-2">
+					<div>
+						for _, sub := range subs {
+							<p class="text-xs text-muted-foreground">{ sub }</p>
+						}
+					</div>
+					@action
+				</div>
+			} else {
+				for i, sub := range subs {
+					<p class={ "text-xs text-muted-foreground", templ.KV("mt-1", i == 0) }>{ sub }</p>
+				}
+			}
+		}
+	}
+}
+
+func controlPlaneSubs(c *kube.ClusterView) []string {
+	if c.HA {
+		return []string{"ready · HA"}
+	}
+	return []string{"ready"}
+}
+
+// ciliumTitle is "Cilium v1.20.5", once the version is known.
+func ciliumTitle(c *kube.ClusterView) string {
+	if c.Cilium.Version == "" {
+		return "Cilium"
+	}
+	return "Cilium v" + c.Cilium.Version
+}
+
+func ciliumSubs(c *kube.ClusterView) []string {
+	return []string{"LB pool " + orDash(c.LoadBalancer)}
+}
+
+// memory is like "4 GB", or "1.5 GB".
+func memory(mib int64) string {
+	if mib%1024 == 0 {
+		return fmt.Sprintf("%d GB", mib/1024)
+	}
+	return fmt.Sprintf("%.1f GB", float64(mib)/1024)
+}
+
+// orZero is text, or a dash when the number it shows is zero (not known yet).
+func orZero(n int64, text string) string {
+	if n == 0 {
+		return "–"
+	}
+	return text
+}
+
+func addonState(a kube.Addon) string {
+	if !a.Installed {
+		return "Not installed"
+	}
+	if a.Ready {
+		return "Ready"
+	}
+	return "Not ready"
 }
 
 // machinePhases are the phases a Machine goes through on its way up.
@@ -158,26 +583,27 @@ var machinePhases = []string{"Pending", "Provisioning", "Provisioned", "Running"
 // itself and joining the cluster.
 var phaseNames = map[string]string{"Provisioned": "Bootstrapping"}
 
-// phaseLabel shows how far a machine is, like "Provisioning (2/4)". Running,
-// the last step, and phases outside the way up, like Deleting or Failed, are
-// shown without a step.
-func phaseLabel(phase string) string {
-	name := phase
+// phaseLabel returns the name of a machine's phase, and how far it is, like
+// "Provisioning" and "(2/4)". The step is shown smaller next to the name.
+// Running, the last step, and phases outside the way up, like Deleting or
+// Failed, have no step.
+func phaseLabel(phase string) (name, step string) {
+	name = phase
 	if n, ok := phaseNames[phase]; ok {
 		name = n
 	}
 	if phase == "Running" {
-		return name
+		return name, ""
 	}
 	for i, p := range machinePhases {
 		if p == phase {
-			return fmt.Sprintf("%s (%d/%d)", name, i+1, len(machinePhases))
+			return name, fmt.Sprintf("(%d/%d)", i+1, len(machinePhases))
 		}
 	}
-	return orDash(name)
+	return orDash(name), ""
 }
 
-func bgpClass(state string) string {
+func bgpTone(state string) string {
 	switch state {
 	case "established":
 		return "ok"

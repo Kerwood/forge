@@ -20,16 +20,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/kerwood/capi-console/internal/broker"
-	"github.com/kerwood/capi-console/internal/config"
+	"github.com/kerwood/forge/internal/broker"
+	"github.com/kerwood/forge/internal/config"
 )
 
 var (
 	ClusterGVK          = schema.GroupVersionKind{Group: "cluster.x-k8s.io", Version: "v1beta2", Kind: "Cluster"}
 	MachineGVK          = schema.GroupVersionKind{Group: "cluster.x-k8s.io", Version: "v1beta2", Kind: "Machine"}
 	HelmReleaseProxyGVK = schema.GroupVersionKind{Group: "addons.cluster.x-k8s.io", Version: "v1alpha1", Kind: "HelmReleaseProxy"}
+	ProxmoxMachineGVK   = schema.GroupVersionKind{Group: "infrastructure.cluster.x-k8s.io", Version: "v1alpha2", Kind: "ProxmoxMachine"}
 
-	watched = []schema.GroupVersionKind{ClusterGVK, MachineGVK, HelmReleaseProxyGVK}
+	watched = []schema.GroupVersionKind{ClusterGVK, MachineGVK, HelmReleaseProxyGVK, ProxmoxMachineGVK}
 )
 
 // SlotsKey is published when a slot is claimed or freed.
@@ -48,6 +49,8 @@ type Kube struct {
 	log    logr.Logger
 	// remotes watches the BGP sessions in the workload clusters.
 	remotes *remotes
+	// ciliumRestarts guards the Cilium operator restarts, see ciliumrestart.go.
+	ciliumRestarts ciliumRestarts
 }
 
 func New(cfg *rest.Config, conf config.Config, b *broker.Broker, log logr.Logger) (*Kube, error) {
@@ -82,6 +85,10 @@ func New(cfg *rest.Config, conf config.Config, b *broker.Broker, log logr.Logger
 // Start registers the informers and runs the cache until ctx is done. It
 // returns once the cache is synced, so the pages never render half a state.
 func (k *Kube) Start(ctx context.Context) error {
+	// Before anything reads the labels and annotations, see migrate.go.
+	if err := k.migrateLegacyKeys(ctx); err != nil {
+		return fmt.Errorf("migrating capi-console keys: %w", err)
+	}
 	for _, gvk := range watched {
 		inf, err := k.cache.GetInformer(ctx, newObject(gvk))
 		if err != nil {
@@ -96,6 +103,7 @@ func (k *Kube) Start(ctx context.Context) error {
 				if isCluster {
 					if u := asUnstructured(obj); u != nil {
 						k.remotes.sync(ctx, u, true)
+						go k.cleanupProxyServices(u.GetName())
 					}
 					go k.cleanup(ctx)
 				}
@@ -133,8 +141,8 @@ func (k *Kube) Start(ctx context.Context) error {
 			return fmt.Errorf("cache did not sync, are the CAPI CRDs installed and the RBAC in place?")
 		}
 	}
-	if err := k.EnsureHelmChartProxy(ctx); err != nil {
-		return fmt.Errorf("applying the shared HelmChartProxy: %w", err)
+	if err := k.EnsureAddons(ctx); err != nil {
+		return fmt.Errorf("applying the add-ons: %w", err)
 	}
 	// Claims left behind if the console stopped while creating a cluster.
 	k.cleanup(ctx)
@@ -153,6 +161,8 @@ func (k *Kube) changed(ctx context.Context, obj any, isCluster bool) {
 	name := k.publish(obj, isCluster)
 	if name != "" {
 		go k.markReady(ctx, name)
+		go k.ciliumAfterControlPlaneChange(ctx, name)
+		go k.upgradeAfterControlPlane(ctx, name)
 	}
 	if isCluster {
 		if u := asUnstructured(obj); u != nil {
@@ -174,16 +184,22 @@ func (k *Kube) publishCluster(name string) {
 }
 
 // markReady sets ReadyAtAnnotation on a cluster the first time it is Ready.
-// The annotation change itself triggers one more event, which is harmless.
+// The time is when it became Ready, not when the console noticed, so it is
+// right even if the console wasn't running then. The annotation change itself
+// triggers one more event, which is harmless.
 func (k *Kube) markReady(ctx context.Context, name string) {
 	v, err := k.Cluster(ctx, name)
 	if err != nil || v == nil || v.WasReady || v.Status != StatusReady {
 		return
 	}
+	readyAt := readyTime(v.Timeline)
+	if readyAt.IsZero() {
+		readyAt = time.Now()
+	}
 	c := newObject(ClusterGVK)
 	c.SetNamespace(k.config.Namespace)
 	c.SetName(name)
-	patch := fmt.Appendf(nil, `{"metadata":{"annotations":{%q:%q}}}`, ReadyAtAnnotation, time.Now().UTC().Format(time.RFC3339))
+	patch := fmt.Appendf(nil, `{"metadata":{"annotations":{%q:%q}}}`, ReadyAtAnnotation, readyAt.UTC().Format(time.RFC3339))
 	if err := k.client.Patch(ctx, c, client.RawPatch(types.MergePatchType, patch)); err != nil {
 		k.log.Error(err, "marking cluster ready", "cluster", name)
 	}

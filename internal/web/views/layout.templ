@@ -1,31 +1,63 @@
 package views
 
+import (
+	"github.com/kerwood/forge/components"
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/icon"
+)
+
 templ Layout(title string) {
 	<!DOCTYPE html>
-	<html lang="en">
+	<html lang="en" class="dark">
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<title>CAPI Console · { title }</title>
-			<link rel="stylesheet" href="/static/pico.min.css"/>
+			<title>Forge · { title }</title>
+			<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"/>
 			<link rel="stylesheet" href="/static/app.css"/>
+			// Before anything else runs, see open.js.
+			<script src="/static/open.js"></script>
 			<script src="/static/htmx.min.js"></script>
 			<script src="/static/htmx-ext-sse.js"></script>
+			<script src="/static/console.js" defer></script>
+			@components.Scripts()
 		</head>
-		<body>
-			<header class="topbar">
-				<nav class="container">
-					<ul>
-						<li><a href="/" class="brand">CAPI Console</a></li>
-					</ul>
-					<ul>
-						<li><a href="/clusters/new" role="button">New cluster</a></li>
-					</ul>
-				</nav>
+		<body class="flex min-h-screen flex-col">
+			<header class="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
+				<div class="mx-auto flex h-20 max-w-7xl items-center justify-between px-6">
+					<a href="/" class="flex items-center gap-3 text-2xl font-semibold tracking-tight">
+						<span class="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+							@icon.Anvil(icon.Props{Size: 20})
+						</span>
+						Forge
+					</a>
+					@button.Button(button.Props{Href: "/clusters/new", Size: button.SizeSm}) {
+						@icon.Plus(icon.Props{Attributes: templ.Attributes{"data-icon": "inline-start"}})
+						New cluster
+					}
+				</div>
 			</header>
-			<main class="container">
+			<main class="mx-auto w-full max-w-7xl flex-1 px-6 py-10">
 				{ children... }
 			</main>
+			<footer class="border-t border-border">
+				<div class="mx-auto max-w-7xl px-6 py-4 text-xs text-muted-foreground">
+					{ "Patrick Kerwood @ Powered by a bunch of small penguins." }
+				</div>
+			</footer>
 		</body>
 	</html>
+}
+
+// PageHeader is the title of a page, with optional content on the right.
+templ PageHeader(title, description string) {
+	<div class="mb-6 flex items-start justify-between gap-4">
+		<div class="space-y-1">
+			<h1 class="text-2xl font-semibold tracking-tight">{ title }</h1>
+			if description != "" {
+				<p class="text-sm text-muted-foreground">{ description }</p>
+			}
+		</div>
+		{ children... }
+	</div>
 }

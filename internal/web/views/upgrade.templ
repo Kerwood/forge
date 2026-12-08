@@ -1,0 +1,105 @@
+package views
+
+import (
+	"github.com/kerwood/forge/components/alertdialog"
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/internal/kube"
+)
+
+const upgradeDialogID = "upgrade-dialog"
+
+// upgradeHint says why the Upgrade button is disabled.
+func upgradeHint(c *kube.ClusterView) string {
+	switch {
+	case !c.CanScale:
+		return c.ScaleHint
+	case len(c.UpgradeTargets) == 0:
+		return "Already on the newest version Forge offers for this cluster."
+	default:
+		return ""
+	}
+}
+
+// UpgradeAction opens the upgrade dialog.
+templ UpgradeAction(name string, c *kube.ClusterView) {
+	<div class="-my-1 shrink-0" title={ upgradeHint(c) }>
+		@button.Button(button.Props{
+			Variant:    button.VariantOutline,
+			Size:       button.SizeXs,
+			Class:      actionClass,
+			Disabled:   upgradeHint(c) != "",
+			Attributes: upgradeDialogTrigger(name),
+		}) {
+			Upgrade
+		}
+	</div>
+}
+
+// apiSubs is the version below the API address, and the target during an upgrade.
+func apiSubs(c *kube.ClusterView) []string {
+	if c.UpgradingTo != "" {
+		return []string{orDash(c.Version) + " → " + c.UpgradingTo}
+	}
+	return []string{orDash(c.Version)}
+}
+
+func upgradeDialogTrigger(name string) templ.Attributes {
+	attrs := alertdialog.TriggerFor(upgradeDialogID)
+	attrs["hx-get"] = clusterURL(name) + "/upgrade/form"
+	attrs["hx-target"] = "#upgrade-dialog-body"
+	attrs["hx-swap"] = "innerHTML"
+	return attrs
+}
+
+// UpgradeDialog upgrades the cluster's Kubernetes version. Its body is
+// loaded when it opens, so it offers what fits the current version.
+templ UpgradeDialog(name string, c *kube.ClusterView) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: upgradeDialogID}) {
+		@alertdialog.Content() {
+			<div id="upgrade-dialog-body" class="contents">
+				@UpgradeDialogBody(name, c)
+			</div>
+		}
+	}
+}
+
+templ UpgradeDialogBody(name string, c *kube.ClusterView) {
+	@alertdialog.Header() {
+		@alertdialog.Title() {
+			Upgrade { name } from { orDash(c.Version) }
+		}
+		@alertdialog.Description() {
+			The control plane is upgraded first, then the workers. Every node is replaced
+			by a new one, one at a time, and the pods are moved to the new nodes: anything
+			stored on a node's own disk is lost. An upgrade can't be undone.
+		}
+	}
+	<form id="upgrade-form" class="grid gap-3" hx-post={ clusterURL(name) + "/upgrade" } hx-target="#upgrade-error" hx-disabled-elt="#upgrade-submit">
+		for i, v := range c.UpgradeTargets {
+			<label class="flex items-start gap-3">
+				<input
+					type="radio"
+					name="version"
+					value={ v.Version }
+					class="mt-0.5 size-4 accent-primary"
+					checked?={ i == len(c.UpgradeTargets)-1 }
+				/>
+				<span class="grid gap-0.5">
+					<span class="text-sm font-medium">{ v.Version }</span>
+					if v.Warning != "" {
+						<span class={ "rounded-md border px-2 py-1 text-xs " + tone("warn") }>{ v.Warning }</span>
+					}
+				</span>
+			</label>
+		}
+		<div id="upgrade-error"></div>
+	</form>
+	@alertdialog.Footer() {
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(upgradeDialogID)}) {
+			Cancel
+		}
+		@button.Button(button.Props{ID: "upgrade-submit", Type: button.TypeSubmit, Form: "upgrade-form", Disabled: len(c.UpgradeTargets) == 0}) {
+			Upgrade
+		}
+	}
+}

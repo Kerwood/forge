@@ -4,8 +4,15 @@
 package config
 
 import (
+	"bytes"
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 
 	"sigs.k8s.io/yaml"
 )
@@ -18,6 +25,8 @@ type Config struct {
 	Talos        Talos        `json:"talos"`
 	Kubernetes   Kubernetes   `json:"kubernetes"`
 	Cilium       Cilium       `json:"cilium"`
+	CertManager  CertManager  `json:"certManager"`
+	NetBird      NetBird      `json:"netbird"`
 	ControlPlane MachineSize  `json:"controlPlane"`
 	Workers      WorkerLimits `json:"workers"`
 }
@@ -63,7 +72,98 @@ type Talos struct {
 
 type Kubernetes struct {
 	// The versions offered in the create form. The first is the default.
-	Versions []string `json:"versions"`
+	// Each must be one the Talos version supports, see talosKubernetes.
+	Versions []KubernetesVersion `json:"versions"`
+}
+
+// KubernetesVersion is a version offered in the create form. In the config
+// file it is either a version, like v1.36.7, or an object with a warning.
+type KubernetesVersion struct {
+	Version string `json:"version"`
+	// Warning is shown in the create form when the version is picked, like
+	// for a version Cilium doesn't officially support.
+	Warning string `json:"warning,omitempty"`
+}
+
+func (v *KubernetesVersion) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*v = KubernetesVersion{Version: s}
+		return nil
+	}
+	type plain KubernetesVersion
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*plain)(v))
+}
+
+// Sorted returns the versions from the oldest to the newest, for showing
+// them. The default is still the first one in the config.
+func (k Kubernetes) Sorted() []KubernetesVersion {
+	out := slices.Clone(k.Versions)
+	slices.SortStableFunc(out, func(a, b KubernetesVersion) int {
+		return cmp.Compare(versionKey(a.Version), versionKey(b.Version))
+	})
+	return out
+}
+
+var patchRe = regexp.MustCompile(`^v?1\.(\d+)\.(\d+)$`)
+
+// versionKey orders versions like v1.36.7 by minor, then patch.
+func versionKey(v string) int {
+	m := patchRe.FindStringSubmatch(v)
+	if m == nil {
+		return 0
+	}
+	minor, _ := strconv.Atoi(m[1])
+	patch, _ := strconv.Atoi(m[2])
+	return minor*10000 + patch
+}
+
+// Version returns the offered version with that name.
+func (k Kubernetes) Version(v string) (KubernetesVersion, bool) {
+	for _, kv := range k.Versions {
+		if kv.Version == v {
+			return kv, true
+		}
+	}
+	return KubernetesVersion{}, false
+}
+
+// talosKubernetes are the Kubernetes minor versions each Talos minor version
+// supports, from Talos' own compatibility checks, like
+// pkg/machinery/compatibility/talos114 for 1.14.
+var talosKubernetes = map[int][2]int{
+	10: {28, 33},
+	11: {29, 34},
+	12: {30, 35},
+	13: {31, 36},
+	14: {32, 37},
+}
+
+var versionRe = regexp.MustCompile(`^v?1\.(\d+)\.\d+$`)
+
+// checkKubernetesVersions refuses Kubernetes versions the Talos version
+// doesn't support. A Talos version missing from talosKubernetes isn't checked.
+func checkKubernetesVersions(talos string, versions []KubernetesVersion) error {
+	m := versionRe.FindStringSubmatch(talos)
+	if m == nil {
+		return fmt.Errorf("talos.version %q isn't a version like v1.14.7", talos)
+	}
+	talosMinor, _ := strconv.Atoi(m[1])
+	supported, known := talosKubernetes[talosMinor]
+	for _, kv := range versions {
+		m := versionRe.FindStringSubmatch(kv.Version)
+		if m == nil {
+			return fmt.Errorf("kubernetes.versions: %q isn't a version like v1.36.7", kv.Version)
+		}
+		minor, _ := strconv.Atoi(m[1])
+		if known && (minor < supported[0] || minor > supported[1]) {
+			return fmt.Errorf("kubernetes.versions: Talos %s supports Kubernetes 1.%d to 1.%d, not %s",
+				talos, supported[0], supported[1], kv.Version)
+		}
+	}
+	return nil
 }
 
 type Cilium struct {
@@ -73,6 +173,48 @@ type Cilium struct {
 	LocalASN     int    `json:"localASN"`
 	Peers        []Peer `json:"peers"`
 	Timers       Timers `json:"timers"`
+}
+
+type CertManager struct {
+	ChartRepo    string `json:"chartRepo"`
+	ChartName    string `json:"chartName"`
+	ChartVersion string `json:"chartVersion"`
+}
+
+// NetBird is the NetBird Kubernetes operator. It is only installed when the
+// API key is set, in the NETBIRD_API_KEY environment variable.
+type NetBird struct {
+	ChartRepo    string `json:"chartRepo"`
+	ChartName    string `json:"chartName"`
+	ChartVersion string `json:"chartVersion"`
+	// The NetBird management URL. Empty is NetBird Cloud.
+	ManagementURL string `json:"managementURL"`
+	// An existing custom DNS zone in NetBird. When set, every cluster gets a
+	// NetworkRouter that creates its records in this zone.
+	DNSZone string `json:"dnsZone"`
+	// The access token of a NetBird service user, from NETBIRD_API_KEY.
+	APIKey string `json:"-"`
+	// The NetBird proxy operator, which publishes Services through the NetBird
+	// reverse proxy from ProxyService resources. Installed with NetBird.
+	ProxyOperator Chart `json:"proxyOperator"`
+	// A domain the NetBird reverse proxy serves. The whoami demo suggests
+	// whoami-<cluster>.<proxyDomain>.
+	ProxyDomain string `json:"proxyDomain"`
+}
+
+// APIURL is the URL of the NetBird management API, NetBird Cloud by default.
+func (n NetBird) APIURL() string {
+	if n.ManagementURL == "" {
+		return "https://api.netbird.io"
+	}
+	return strings.TrimRight(n.ManagementURL, "/")
+}
+
+// Chart is a Helm chart in a chart repository.
+type Chart struct {
+	ChartRepo    string `json:"chartRepo"`
+	ChartName    string `json:"chartName"`
+	ChartVersion string `json:"chartVersion"`
 }
 
 type Peer struct {
@@ -109,7 +251,7 @@ func Default() Config {
 		Proxmox: Proxmox{
 			AllowedNodes:     []string{"proxmox"},
 			SourceNode:       "proxmox",
-			TemplateID:       112,
+			TemplateID:       120,
 			Storage:          "local-zfs",
 			Format:           "raw",
 			Bridge:           "vmbr0",
@@ -130,17 +272,45 @@ func Default() Config {
 			CCMManifest:    "https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml",
 		},
 		Kubernetes: Kubernetes{
-			Versions: []string{"v1.36.7"},
+			Versions: []KubernetesVersion{
+				{Version: "v1.36.7"},
+				{Version: "v1.35.11"},
+				{
+					Version: "v1.37.3",
+					Warning: "Cilium 1.20 doesn't officially support Kubernetes 1.37. The cluster runs, " +
+						"but Cilium hasn't been tested with this version.",
+				},
+			},
 		},
 		Cilium: Cilium{
 			ChartRepo:    "https://kerwood.github.io/helm-charts",
 			ChartName:    "capi-cilium",
-			ChartVersion: "1.0.1",
+			ChartVersion: "1.0.3",
 			LocalASN:     64513,
 			Peers:        []Peer{{Name: "router", Address: "10.5.30.1", ASN: 64512}},
 			Timers:       Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
 		},
-		ControlPlane: MachineSize{Cores: 2, MemoryMiB: 2048, DiskGB: 10},
+		CertManager: CertManager{
+			ChartRepo:    "https://charts.jetstack.io",
+			ChartName:    "cert-manager",
+			ChartVersion: "v1.21.3",
+		},
+		NetBird: NetBird{
+			ChartRepo:     "https://kerwood.github.io/helm-charts",
+			ChartName:     "capi-netbird",
+			ChartVersion:  "1.0.1",
+			ManagementURL: "https://netbird.kerwood.dk",
+			ProxyOperator: Chart{
+				ChartRepo:    "https://kerwood.github.io/helm-charts",
+				ChartName:    "netbird-proxy-operator",
+				ChartVersion: "0.1.2",
+			},
+			ProxyDomain: "tunnelr.net",
+		},
+		// 4 GB, the size Talos recommends. With 2 GB the node runs out of memory
+		// while a new cluster comes up, since everything is scheduled on it until
+		// the cloud controller manager has initialized the workers.
+		ControlPlane: MachineSize{Cores: 2, MemoryMiB: 4096, DiskGB: 10},
 		Workers: WorkerLimits{
 			Default:      MachineSize{Cores: 2, MemoryMiB: 4096, DiskGB: 10},
 			MaxReplicas:  10, // A slot has room for 11 nodes, including the control plane.
@@ -151,21 +321,25 @@ func Default() Config {
 	}
 }
 
-// Load reads the config file on top of the defaults. An empty path returns the defaults.
+// Load reads the config file on top of the defaults, and the secrets from
+// the environment. An empty path uses only the defaults.
 func Load(path string) (Config, error) {
 	cfg := Default()
-	if path == "" {
-		return cfg, nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return cfg, fmt.Errorf("reading config: %w", err)
-	}
-	if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
-		return cfg, fmt.Errorf("parsing config %s: %w", path, err)
+	cfg.NetBird.APIKey = os.Getenv("NETBIRD_API_KEY")
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return cfg, fmt.Errorf("reading config: %w", err)
+		}
+		if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
+			return cfg, fmt.Errorf("parsing config %s: %w", path, err)
+		}
 	}
 	if len(cfg.Kubernetes.Versions) == 0 {
 		return cfg, fmt.Errorf("config: kubernetes.versions must have at least one version")
+	}
+	if err := checkKubernetesVersions(cfg.Talos.Version, cfg.Kubernetes.Versions); err != nil {
+		return cfg, fmt.Errorf("config: %w", err)
 	}
 	return cfg, nil
 }

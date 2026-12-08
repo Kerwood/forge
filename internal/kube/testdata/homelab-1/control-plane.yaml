@@ -1,14 +1,14 @@
 apiVersion: controlplane.cluster.x-k8s.io/v1alpha3
 kind: TalosControlPlane
 metadata:
-  name: homelab-1-controlplane
+  name: homelab-1-cp
 spec:
   version: v1.36.7
   replicas: 1
   infrastructureTemplate:
     apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
     kind: ProxmoxMachineTemplate
-    name: homelab-1-controlplane
+    name: homelab-1-cp
   controlPlaneConfig:
     controlplane:
       generateType: controlplane

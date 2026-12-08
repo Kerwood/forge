@@ -1,0 +1,13 @@
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: netbird
+spec:
+  strategy: Reconcile
+  clusterSelector:
+    matchExpressions:
+      - key: forge/slot
+        operator: Exists
+  resources:
+    - kind: Secret
+      name: netbird-api-key

@@ -1,12 +1,12 @@
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
 kind: ProxmoxMachineTemplate
 metadata:
-  name: homelab-1-worker
+  name: homelab-1-w
 spec:
   template:
     spec:
       sourceNode: proxmox
-      templateID: 112
+      templateID: 120
       full: true
       storage: local-zfs
       format: raw

@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -18,17 +18,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	"github.com/kerwood/capi-console/internal/config"
+	"github.com/kerwood/forge/internal/config"
 )
 
 // FieldOwner is the server-side apply field manager of the console.
-const FieldOwner = "capi-console"
+const FieldOwner = "forge"
 
 var (
 	//go:embed templates/cluster.yaml.tmpl
 	clusterTemplateText string
-	//go:embed templates/helmchartproxy.yaml.tmpl
-	helmChartProxyTemplateText string
+	//go:embed templates/addons.yaml.tmpl
+	addonsTemplateText string
 
 	clusterTemplate = template.Must(template.New("cluster").Funcs(template.FuncMap{
 		"dict": func(kv ...any) map[string]any {
@@ -40,7 +40,13 @@ var (
 		},
 	}).Parse(clusterTemplateText))
 
-	helmChartProxyTemplate = template.Must(template.New("hcp").Delims("[[", "]]").Parse(helmChartProxyTemplateText))
+	addonsTemplate = template.Must(template.New("addons").Delims("[[", "]]").Funcs(template.FuncMap{
+		// quote makes a string safe to use as a YAML value.
+		"quote": func(s string) (string, error) {
+			b, err := json.Marshal(s)
+			return string(b), err
+		},
+	}).Parse(addonsTemplateText))
 )
 
 // Params are the values of one cluster: the create form, and the slot that
@@ -92,7 +98,7 @@ func ParseForm(cfg config.Config, get func(string) string) (Params, FormErrors) 
 	if len(p.Name) > 40 || !nameRe.MatchString(p.Name) {
 		errs["name"] = "Lowercase letters, digits and dashes, starting with a letter, at most 40 characters."
 	}
-	if !slices.Contains(cfg.Kubernetes.Versions, p.KubernetesVersion) {
+	if _, ok := cfg.Kubernetes.Version(p.KubernetesVersion); !ok {
 		errs["kubernetesVersion"] = "Pick one of the offered versions."
 	}
 	return p, errs
@@ -112,16 +118,10 @@ func Render(p Params) ([]*unstructured.Unstructured, error) {
 	return renderObjects(clusterTemplate, p)
 }
 
-// RenderHelmChartProxy renders the shared HelmChartProxy that installs Cilium.
-func RenderHelmChartProxy(cfg config.Config) (*unstructured.Unstructured, error) {
-	objs, err := renderObjects(helmChartProxyTemplate, cfg)
-	if err != nil {
-		return nil, err
-	}
-	if len(objs) != 1 {
-		return nil, fmt.Errorf("helmchartproxy template rendered %d objects, want 1", len(objs))
-	}
-	return objs[0], nil
+// RenderAddons renders the shared resources that install the add-ons in
+// every cluster: Cilium, cert-manager and, with an API key, NetBird.
+func RenderAddons(cfg config.Config) ([]*unstructured.Unstructured, error) {
+	return renderObjects(addonsTemplate, cfg)
 }
 
 func renderObjects(t *template.Template, data any) ([]*unstructured.Unstructured, error) {
@@ -154,14 +154,22 @@ func (k *Kube) apply(ctx context.Context, u *unstructured.Unstructured) error {
 	return nil
 }
 
-// EnsureHelmChartProxy applies the shared HelmChartProxy, so a change of the
-// chart version or BGP settings in the config is rolled out on restart.
-func (k *Kube) EnsureHelmChartProxy(ctx context.Context) error {
-	u, err := RenderHelmChartProxy(k.config)
+// EnsureAddons applies the shared add-on resources, so a change of a chart
+// version, the BGP settings or the NetBird key is rolled out on restart.
+func (k *Kube) EnsureAddons(ctx context.Context) error {
+	if k.config.NetBird.APIKey == "" {
+		k.log.Info("NETBIRD_API_KEY is not set, NetBird is not installed")
+	}
+	objs, err := RenderAddons(k.config)
 	if err != nil {
 		return err
 	}
-	return k.apply(ctx, u)
+	for _, u := range objs {
+		if err := k.apply(ctx, u); err != nil {
+			return fmt.Errorf("%s: %w", u.GetName(), err)
+		}
+	}
+	return nil
 }
 
 // Create claims a slot and applies the resources of a new cluster. An existing
@@ -213,6 +221,7 @@ func (k *Kube) Delete(ctx context.Context, name string) error {
 	if err := k.client.Delete(ctx, c, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("deleting cluster: %w", err)
 	}
+	go k.cleanupProxyServices(name)
 	return nil
 }
 

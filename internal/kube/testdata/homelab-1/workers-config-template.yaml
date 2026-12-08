@@ -1,7 +1,7 @@
 apiVersion: bootstrap.cluster.x-k8s.io/v1alpha3
 kind: TalosConfigTemplate
 metadata:
-  name: homelab-1-worker
+  name: homelab-1-w
 spec:
   template:
     spec:

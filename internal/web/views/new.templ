@@ -5,8 +5,14 @@ import (
 	"net/netip"
 	"strconv"
 
-	"github.com/kerwood/capi-console/internal/config"
-	"github.com/kerwood/capi-console/internal/kube"
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/card"
+	"github.com/kerwood/forge/components/field"
+	"github.com/kerwood/forge/components/input"
+	"github.com/kerwood/forge/components/nativeselect"
+	"github.com/kerwood/forge/components/separator"
+	"github.com/kerwood/forge/internal/config"
+	"github.com/kerwood/forge/internal/kube"
 )
 
 // FormData is the state of the create form, re-rendered with errors on a failed submit.
@@ -21,65 +27,96 @@ type FormData struct {
 
 templ NewClusterPage(f FormData) {
 	@Layout("New cluster") {
-		<section class="narrow">
-			<hgroup>
-				<h2>New cluster</h2>
-				<p>
-					Talos { f.Config.Talos.Version } on Proxmox, with Cilium, BGP and Gateway API.
-					Nodes are on { nodeSubnet(f.Config) }.
-				</p>
-			</hgroup>
+		<div class="mx-auto max-w-2xl">
+			@PageHeader("New cluster", fmt.Sprintf("Talos %s on Proxmox, with Cilium, BGP and Gateway API. Nodes are on %s.", f.Config.Talos.Version, nodeSubnet(f.Config)))
 			@NewClusterForm(f)
-		</section>
+		</div>
 	}
 }
 
 // NewClusterForm posts with htmx and swaps itself, so errors show up in place.
 templ NewClusterForm(f FormData) {
-	<form hx-post="/clusters" hx-swap="outerHTML" hx-disabled-elt="find button">
-		if f.Error != "" {
-			<article class="message bad"><small>{ f.Error }</small></article>
-		}
-		<fieldset>
-			@field(f, "name", "Name", "text", "Lowercase letters, digits and dashes. Also prefixes the VM names.", 0, 0)
-			<label>
-				Kubernetes version
-				<select name="kubernetesVersion">
-					for _, v := range f.Config.Kubernetes.Versions {
-						<option value={ v } selected?={ f.Values["kubernetesVersion"] == v }>{ v }</option>
+	// hx-disabled-elt is inherited by the select's hx-get, so it needs a
+	// selector that works from anywhere in the form.
+	<form hx-post="/clusters" hx-swap="outerHTML" hx-disabled-elt="#create-submit">
+		@card.Card() {
+			@card.Content() {
+				@field.Group() {
+					if f.Error != "" {
+						<div class={ "rounded-lg border px-4 py-3 text-sm " + tone("bad") }>{ f.Error }</div>
 					}
-				</select>
-			</label>
-		</fieldset>
-		<h4>Nodes</h4>
-		<div class="grid">
-			<label>
-				Control plane nodes
-				<select
-					name="controlPlaneReplicas"
-					hx-get="/clusters/new/workers"
-					hx-trigger="change"
-					hx-target="#workers-field"
-					hx-swap="outerHTML"
-					hx-include="[name=workers]"
-				>
-					<option value="1" selected?={ f.Values["controlPlaneReplicas"] != "3" }>1</option>
-					<option value="3" selected?={ f.Values["controlPlaneReplicas"] == "3" }>3 (highly available)</option>
-				</select>
-			</label>
-			@WorkersField(f)
-		</div>
-		<div class="grid">
-			@field(f, "workerCores", "Worker vCPUs", "number", "", 1, f.Config.Workers.MaxCores)
-			@field(f, "workerMemoryGB", "Worker memory (GB)", "number", "", 1, f.Config.Workers.MaxMemoryMiB/1024)
-			@field(f, "workerDiskGB", "Worker disk (GB)", "number", "", f.Config.Workers.Default.DiskGB, f.Config.Workers.MaxDiskGB)
-		</div>
-		if f.Usage.Full() {
-			<article class="message bad">
-				<small>{ fmt.Sprintf("All %d cluster slots are in use. Delete a cluster to create a new one.", f.Usage.Total) }</small>
-			</article>
+					@textField(f, "name", "Name", "text", "Lowercase letters, digits and dashes. Also prefixes the VM names.", 0, 0)
+					@field.Field() {
+						@field.Label(field.LabelProps{For: "kubernetesVersion"}) {
+							Kubernetes version
+						}
+						@nativeselect.NativeSelect(nativeselect.Props{
+							ID:   "kubernetesVersion",
+							Name: "kubernetesVersion",
+							Attributes: templ.Attributes{
+								"hx-get":     "/clusters/new/version-warning",
+								"hx-trigger": "change",
+								"hx-target":  "#version-warning",
+								"hx-swap":    "outerHTML",
+							},
+						}) {
+							for _, v := range f.Config.Kubernetes.Sorted() {
+								@nativeselect.Option(nativeselect.OptionProps{Value: v.Version, Selected: f.Values["kubernetesVersion"] == v.Version}) {
+									{ v.Version }
+									if v.Warning != "" {
+										{ " (not officially supported by Cilium)" }
+									}
+								}
+							}
+						}
+						{{ picked, _ := f.Config.Kubernetes.Version(f.Values["kubernetesVersion"]) }}
+						@VersionWarning(picked.Warning)
+					}
+					@separator.Separator()
+					<div class="grid gap-6 sm:grid-cols-2">
+						@field.Field() {
+							@field.Label(field.LabelProps{For: "controlPlaneReplicas"}) {
+								Control plane nodes
+							}
+							@nativeselect.NativeSelect(nativeselect.Props{
+								ID:   "controlPlaneReplicas",
+								Name: "controlPlaneReplicas",
+								Attributes: templ.Attributes{
+									"hx-get":     "/clusters/new/workers",
+									"hx-trigger": "change",
+									"hx-target":  "#workers-field",
+									"hx-swap":    "outerHTML",
+									"hx-include": "[name=workers]",
+								},
+							}) {
+								@nativeselect.Option(nativeselect.OptionProps{Value: "1", Selected: f.Values["controlPlaneReplicas"] != "3"}) {
+									1
+								}
+								@nativeselect.Option(nativeselect.OptionProps{Value: "3", Selected: f.Values["controlPlaneReplicas"] == "3"}) {
+									3 (highly available)
+								}
+							}
+						}
+						@WorkersField(f)
+					</div>
+					<div class="grid gap-6 sm:grid-cols-3">
+						@textField(f, "workerCores", "Worker vCPUs", "number", "", 1, f.Config.Workers.MaxCores)
+						@textField(f, "workerMemoryGB", "Worker memory (GB)", "number", "", 1, f.Config.Workers.MaxMemoryMiB/1024)
+						@textField(f, "workerDiskGB", "Worker disk (GB)", "number", "", f.Config.Workers.Default.DiskGB, f.Config.Workers.MaxDiskGB)
+					</div>
+				}
+			}
+			@card.Footer(card.FooterProps{Class: "flex items-center justify-between gap-4 border-t"}) {
+				if f.Usage.Full() {
+					<p class="text-sm text-red-400">{ fmt.Sprintf("All %d cluster slots are in use. Delete a cluster to create a new one.", f.Usage.Total) }</p>
+				} else {
+					<span></span>
+				}
+				@button.Button(button.Props{ID: "create-submit", Type: button.TypeSubmit, Disabled: f.Usage.Full()}) {
+					Create cluster
+				}
+			}
 		}
-		<button type="submit" disabled?={ f.Usage.Full() }>Create cluster</button>
 	</form>
 }
 
@@ -87,34 +124,37 @@ templ NewClusterForm(f FormData) {
 // since the control plane takes node IPs from the same slot.
 templ WorkersField(f FormData) {
 	<div id="workers-field">
-		@field(f, "workers", "Workers", "number", fmt.Sprintf("Up to %d with this control plane.", maxWorkers(f)), 0, maxWorkers(f))
+		@textField(f, "workers", "Workers", "number", fmt.Sprintf("Up to %d with this control plane.", maxWorkers(f)), 0, maxWorkers(f))
 	</div>
 }
 
-// field is a form input. min and max are only set on number inputs, when max > 0.
-templ field(f FormData, name, label, typ, help string, min, max int) {
-	<label>
-		{ label }
-		<input
-			type={ typ }
-			name={ name }
-			value={ f.Values[name] }
-			if max > 0 {
-				min={ strconv.Itoa(min) }
-				max={ strconv.Itoa(max) }
-			}
-			required
-			if f.Errors[name] != "" {
-				aria-invalid="true"
-				aria-describedby={ name + "-help" }
-			}
-		/>
-		if f.Errors[name] != "" {
-			<small id={ name + "-help" }>{ f.Errors[name] }</small>
-		} else if help != "" {
-			<small>{ help }</small>
+// textField is a labelled input with its help text or error. min and max are
+// only set on number inputs, when max > 0.
+templ textField(f FormData, name, label, typ, help string, min, max int) {
+	{{ attrs := templ.Attributes{} }}
+	if max > 0 {
+		{{ attrs["min"] = strconv.Itoa(min) }}
+		{{ attrs["max"] = strconv.Itoa(max) }}
+	}
+	if f.Errors[name] != "" {
+		{{ attrs["aria-invalid"] = "true" }}
+		{{ attrs["aria-describedby"] = name + "-help" }}
+	}
+	@field.Field(field.Props{Attributes: templ.Attributes{"data-invalid": f.Errors[name] != ""}}) {
+		@field.Label(field.LabelProps{For: name}) {
+			{ label }
 		}
-	</label>
+		@input.Input(input.Props{ID: name, Name: name, Type: typ, Value: f.Values[name], Required: true, Attributes: attrs})
+		if f.Errors[name] != "" {
+			@field.Error(field.ErrorProps{ID: name + "-help"}) {
+				{ f.Errors[name] }
+			}
+		} else if help != "" {
+			@field.Description() {
+				{ help }
+			}
+		}
+	}
 }
 
 func maxWorkers(f FormData) int {
@@ -128,4 +168,14 @@ func nodeSubnet(c config.Config) string {
 		return "?"
 	}
 	return p.Masked().String()
+}
+
+// VersionWarning is the warning of the picked Kubernetes version. It is
+// replaced when another version is picked, so it is there, empty, without one.
+templ VersionWarning(warning string) {
+	<div id="version-warning">
+		if warning != "" {
+			<p class={ "mt-2 rounded-md border px-3 py-2 text-xs " + tone("warn") }>{ warning }</p>
+		}
+	</div>
 }

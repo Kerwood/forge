@@ -1,15 +1,15 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: capi-console
-  namespace: capi-console
+  name: forge
+  namespace: forge
 ---
 # Everything the console does is in the clusters namespace, so a Role is
 # enough. The console can't see or change anything outside it.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: capi-console
+  name: forge
   namespace: clusters
 rules:
   # The resources the console creates for a cluster, and watches.
@@ -31,9 +31,14 @@ rules:
   - apiGroups: [infrastructure.cluster.x-k8s.io]
     resources: [proxmoxclusters, proxmoxmachinetemplates]
     verbs: [get, create, patch, update]
-  # The shared HelmChartProxy, and the per-cluster releases it creates.
+  # VM ID, host and size of each machine.
+  - apiGroups: [infrastructure.cluster.x-k8s.io]
+    resources: [proxmoxmachines]
+    verbs: [get, list, watch]
+  # The shared add-ons: HelmChartProxies, and the ClusterResourceSet with the
+  # NetBird key. Also the per-cluster releases the HelmChartProxies create.
   - apiGroups: [addons.cluster.x-k8s.io]
-    resources: [helmchartproxies]
+    resources: [helmchartproxies, clusterresourcesets]
     verbs: [get, create, patch, update]
   - apiGroups: [addons.cluster.x-k8s.io]
     resources: [helmreleaseproxies]
@@ -42,21 +47,22 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get, list, watch, create, patch, delete]
-  # The kubeconfig and talosconfig downloads.
+  # The kubeconfig and talosconfig downloads, and the NetBird key for the
+  # ClusterResourceSet.
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [get]
+    verbs: [get, create, patch, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: capi-console
+  name: forge
   namespace: clusters
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: capi-console
+  name: forge
 subjects:
   - kind: ServiceAccount
-    name: capi-console
-    namespace: capi-console
+    name: forge
+    namespace: forge

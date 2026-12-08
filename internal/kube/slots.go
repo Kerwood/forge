@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/kerwood/capi-console/internal/config"
+	"github.com/kerwood/forge/internal/config"
 )
 
 // The node network is split into /28 blocks, one slot per cluster. In each block:
@@ -37,11 +37,11 @@ const (
 	MaxNodesPerSlot = NodeIPsPerSlot - SpareNodeIPs
 
 	// SlotClaimLabel marks the ConfigMaps that claim a slot.
-	SlotClaimLabel = "capi-console/slot-claim"
+	SlotClaimLabel = "forge/slot-claim"
 	// SlotLabel and LoadBalancerAnnotation are set on each Cluster. The shared
 	// HelmChartProxy reads the annotation for the cluster's LoadBalancer pool.
-	SlotLabel              = "capi-console/slot"
-	LoadBalancerAnnotation = "capi-console/lb-cidr"
+	SlotLabel              = "forge/slot"
+	LoadBalancerAnnotation = "forge/lb-cidr"
 )
 
 type Slot struct {

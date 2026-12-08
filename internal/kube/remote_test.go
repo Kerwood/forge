@@ -35,3 +35,31 @@ func TestNodePeers(t *testing.T) {
 		t.Errorf("without status: unexpected peers %+v", peers)
 	}
 }
+
+func loadYAML(t *testing.T, path string) *unstructured.Unstructured {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &unstructured.Unstructured{}
+	if err := yaml.Unmarshal(data, &u.Object); err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func TestNodeCapacity(t *testing.T) {
+	got := nodeCapacity(loadYAML(t, "testdata/remote/node.yaml"))
+	want := NodeCapacity{CPU: "1.95", Memory: "3.3 GB", MaxPods: "110"}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestEventView(t *testing.T) {
+	e := eventView(loadYAML(t, "testdata/remote/event.yaml"))
+	if e.Kind != "Pod" || e.Name == "" || e.Namespace != "kube-system" || e.Reason != "Unhealthy" || e.Count != 3 || e.Time.IsZero() || e.Message == "" {
+		t.Errorf("unexpected event %+v", e)
+	}
+}

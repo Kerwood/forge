@@ -1,0 +1,27 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: netbird
+spec:
+  clusterSelector:
+    matchExpressions:
+      - key: forge/slot
+        operator: Exists
+  repoURL: https://kerwood.github.io/helm-charts
+  chartName: capi-netbird
+  releaseName: netbird-operator
+  namespace: netbird
+  version: 1.0.1
+  options:
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    netbird-operator:
+      cluster:
+        name: {{ .Cluster.metadata.name }}
+      managementURL: https://netbird.kerwood.dk
+    router:
+      enabled: true
+      dnsZone: k8s.example.internal

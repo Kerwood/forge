@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: capi-console
+  name: forge
 ---
 # Every cluster the console creates lives here.
 apiVersion: v1
@@ -12,42 +12,58 @@ metadata:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: capi-console
-  namespace: capi-console
+  name: forge
+  namespace: forge
 data:
   # Overrides the built-in defaults, see internal/config/config.go.
   config.yaml: |
     namespace: clusters
     kubernetes:
+      # The first is the default. They must be versions the Talos version
+      # supports; Forge refuses to start otherwise.
       versions:
         - v1.36.7
+        - v1.35.11
+        - version: v1.37.3
+          warning: >-
+            Cilium 1.20 doesn't officially support Kubernetes 1.37. The cluster
+            runs, but Cilium hasn't been tested with this version.
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: capi-console
-  namespace: capi-console
+  name: forge
+  namespace: forge
 spec:
   # One replica. More would work, but each one watches the CAPI resources on
   # its own, and an event stream only gets updates from the replica it is on.
   replicas: 1
   selector:
     matchLabels:
-      app: capi-console
+      app: forge
   template:
     metadata:
       labels:
-        app: capi-console
+        app: forge
     spec:
-      serviceAccountName: capi-console
+      serviceAccountName: forge
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: capi-console
-          image: ghcr.io/kerwood/capi-console:latest
-          args: ["-config", "/etc/capi-console/config.yaml"]
+        - name: forge
+          image: ghcr.io/kerwood/forge:latest
+          args: ["-config", "/etc/forge/config.yaml"]
+          env:
+            # Optional. Without it, NetBird is not installed. Create it with
+            # kubectl -n forge create secret generic forge-netbird --from-literal=api-key=<token>
+            - name: NETBIRD_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: forge-netbird
+                  key: api-key
+                  optional: true
           ports:
             - name: http
               containerPort: 8080
@@ -68,20 +84,20 @@ spec:
               drop: [ALL]
           volumeMounts:
             - name: config
-              mountPath: /etc/capi-console
+              mountPath: /etc/forge
       volumes:
         - name: config
           configMap:
-            name: capi-console
+            name: forge
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: capi-console
-  namespace: capi-console
+  name: forge
+  namespace: forge
 spec:
   selector:
-    app: capi-console
+    app: forge
   ports:
     - name: http
       port: 80

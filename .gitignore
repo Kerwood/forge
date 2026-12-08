@@ -1,1 +1,7 @@
-/capi-console
+/forge
+# Tailwind standalone CLI, downloaded by "just tools".
+/bin/
+# Secrets for "just run" and "just dev".
+/.env
+# kubectl cache, when KUBECONFIG points here.
+/.kube/

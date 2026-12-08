@@ -10,15 +10,15 @@ metadata:
   labels:
     # Picked up by the shared HelmChartProxy.
     cni: cilium
-    capi-console/slot: "{{ .Slot.N }}"
+    forge/slot: "{{ .Slot.N }}"
   annotations:
     # The LoadBalancer pool, read by the shared HelmChartProxy.
-    capi-console/lb-cidr: {{ .Slot.LoadBalancer }}
+    forge/lb-cidr: {{ .Slot.LoadBalancer }}
 spec:
   controlPlaneRef:
     apiGroup: controlplane.cluster.x-k8s.io
     kind: TalosControlPlane
-    name: {{ .Name }}-controlplane
+    name: {{ .Name }}-cp
   infrastructureRef:
     apiGroup: infrastructure.cluster.x-k8s.io
     kind: ProxmoxCluster
@@ -52,14 +52,14 @@ apiVersion: controlplane.cluster.x-k8s.io/v1alpha3
 kind: TalosControlPlane
 metadata:
   # Machines and VMs are named after this and their template, plus a random suffix.
-  name: {{ .Name }}-controlplane
+  name: {{ .Name }}-cp
 spec:
   version: {{ .KubernetesVersion }}
   replicas: {{ .ControlPlaneReplicas }}
   infrastructureTemplate:
     apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
     kind: ProxmoxMachineTemplate
-    name: {{ .Name }}-controlplane
+    name: {{ .Name }}-cp
   controlPlaneConfig:
     controlplane:
       generateType: controlplane
@@ -104,7 +104,7 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
 kind: ProxmoxMachineTemplate
 metadata:
-  name: {{ .Name }}-controlplane
+  name: {{ .Name }}-cp
 spec:
   template:
     spec:
@@ -113,7 +113,7 @@ spec:
 apiVersion: bootstrap.cluster.x-k8s.io/v1alpha3
 kind: TalosConfigTemplate
 metadata:
-  name: {{ .Name }}-worker
+  name: {{ .Name }}-w
 spec:
   template:
     spec:
@@ -141,7 +141,7 @@ spec:
 apiVersion: cluster.x-k8s.io/v1beta2
 kind: MachineDeployment
 metadata:
-  name: {{ .Name }}-worker
+  name: {{ .Name }}-w
 spec:
   clusterName: {{ .Name }}
   replicas: {{ .Workers }}
@@ -154,16 +154,16 @@ spec:
         configRef:
           apiGroup: bootstrap.cluster.x-k8s.io
           kind: TalosConfigTemplate
-          name: {{ .Name }}-worker
+          name: {{ .Name }}-w
       infrastructureRef:
         apiGroup: infrastructure.cluster.x-k8s.io
         kind: ProxmoxMachineTemplate
-        name: {{ .Name }}-worker
+        name: {{ .Name }}-w
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
 kind: ProxmoxMachineTemplate
 metadata:
-  name: {{ .Name }}-worker
+  name: {{ .Name }}-w
 spec:
   template:
     spec:

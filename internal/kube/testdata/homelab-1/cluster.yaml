@@ -4,14 +4,14 @@ metadata:
   name: homelab-1
   labels:
     cni: cilium
-    capi-console/slot: "1"
+    forge/slot: "1"
   annotations:
-    capi-console/lb-cidr: 10.0.100.0/24
+    forge/lb-cidr: 10.0.100.0/24
 spec:
   controlPlaneRef:
     apiGroup: controlplane.cluster.x-k8s.io
     kind: TalosControlPlane
-    name: homelab-1-controlplane
+    name: homelab-1-cp
   infrastructureRef:
     apiGroup: infrastructure.cluster.x-k8s.io
     kind: ProxmoxCluster

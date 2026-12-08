@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
-	"github.com/kerwood/capi-console/internal/config"
+	"github.com/kerwood/forge/internal/config"
 )
 
 func homelab1Form(field string) string {
@@ -46,12 +46,41 @@ func TestRenderMatchesHomelab1(t *testing.T) {
 	compare(t, objs, "testdata/homelab-1/*.yaml")
 }
 
-func TestRenderHelmChartProxy(t *testing.T) {
-	u, err := RenderHelmChartProxy(config.Default())
+func TestRenderAddons(t *testing.T) {
+	objs, err := RenderAddons(config.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
-	compare(t, []*unstructured.Unstructured{u}, "testdata/helmchartproxy/*.yaml")
+	compare(t, objs, "testdata/addons/*.yaml")
+}
+
+func TestRenderAddonsNetBird(t *testing.T) {
+	cfg := config.Default()
+	cfg.NetBird.APIKey = `nbp_key"with: yaml`
+	cfg.NetBird.DNSZone = "k8s.example.internal"
+	objs, err := RenderAddons(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var netbird []*unstructured.Unstructured
+	for _, u := range objs {
+		if strings.HasPrefix(u.GetName(), "netbird") {
+			netbird = append(netbird, u)
+		}
+	}
+	compare(t, netbird, "testdata/addons-netbird/*.yaml")
+
+	// The key survives the two rounds of YAML: the template, and the
+	// manifests the ClusterResourceSet applies.
+	envelope, _, _ := unstructured.NestedString(netbird[0].Object, "stringData", "netbird.yaml")
+	docs := strings.Split(envelope, "\n---\n")
+	var secret map[string]any
+	if err := yaml.Unmarshal([]byte(docs[len(docs)-1]), &secret); err != nil {
+		t.Fatal(err)
+	}
+	if got := secret["stringData"].(map[string]any)["NB_API_KEY"]; got != cfg.NetBird.APIKey {
+		t.Errorf("NB_API_KEY = %q, want %q", got, cfg.NetBird.APIKey)
+	}
 }
 
 func compare(t *testing.T, objs []*unstructured.Unstructured, glob string) {

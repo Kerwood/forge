@@ -4,23 +4,26 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kerwood/capi-console/internal/kube"
+	"github.com/kerwood/forge/components/badge"
+	"github.com/kerwood/forge/components/card"
+	"github.com/kerwood/forge/components/empty"
+	"github.com/kerwood/forge/components/icon"
+	"github.com/kerwood/forge/components/spinner"
+	"github.com/kerwood/forge/components/table"
+	"github.com/kerwood/forge/internal/kube"
 )
 
 // ClustersPage is the cluster list. The table, or the empty state, is
-// replaced on every "clusters" event from the /events stream.
+// replaced on every "clusters" event from the /events stream, and the free
+// slot count on every "slots" event.
 templ ClustersPage(clusters []kube.ClusterView, usage kube.SlotUsage) {
 	@Layout("Clusters") {
-		<div class="narrow list" hx-ext="sse" sse-connect="/events">
-			<div class="list-header">
-				<hgroup>
-					<h2>Clusters</h2>
-					<p>Talos Kubernetes clusters on Proxmox, managed by Cluster API.</p>
-				</hgroup>
+		<div hx-ext="sse" sse-connect="/events">
+			@PageHeader("Clusters", "Talos Kubernetes clusters on Proxmox, managed by Cluster API.") {
 				<div sse-swap="slots">
 					@SlotCount(usage)
 				</div>
-			</div>
+			}
 			<div sse-swap="clusters">
 				@ClusterTable(clusters)
 			</div>
@@ -30,114 +33,176 @@ templ ClustersPage(clusters []kube.ClusterView, usage kube.SlotUsage) {
 
 // SlotCount shows how many clusters can still be created.
 templ SlotCount(u kube.SlotUsage) {
-	<span class={ "badge", slotClass(u) } title="Each cluster takes one slot of the node network.">
+	@badge.Badge(badge.Props{
+		Variant:    badge.VariantOutline,
+		Class:      "h-6 px-2.5 " + tone(slotTone(u)),
+		Attributes: templ.Attributes{"title": "Each cluster takes one slot of the node network."},
+	}) {
 		{ fmt.Sprintf("%d of %d available", u.Free(), u.Total) }
-	</span>
+	}
 }
 
-func slotClass(u kube.SlotUsage) string {
+func slotTone(u kube.SlotUsage) string {
 	switch {
 	case u.Free() == 0:
 		return "bad"
 	case u.Free() <= 2:
 		return "warn"
 	default:
-		return "deleting"
+		return "neutral"
 	}
 }
 
 templ ClusterTable(clusters []kube.ClusterView) {
-	if len(clusters) == 0 {
-		<div class="empty">
-			<span class="badge deleting">No clusters</span>
-		</div>
-	} else {
-		// Fixed column widths, so the columns don't move when a status changes.
-		<table class="striped clusters">
-			<colgroup>
-				<col style="width: 26%"/>
-				<col style="width: 12%"/>
-				<col style="width: 11%"/>
-				<col style="width: 8%"/>
-				<col style="width: 8%"/>
-				<col style="width: 11%"/>
-				<col style="width: 11%"/>
-				<col style="width: 6%"/>
-				<col style="width: 7%"/>
-			</colgroup>
-			<thead>
-				<tr>
-					<th>Name</th>
-					<th>Status</th>
-					<th>Control plane</th>
-					<th>Workers</th>
-					<th>Version</th>
-					<th>API endpoint</th>
-					<th>LB pool</th>
-					<th>BGP</th>
-					<th>Age</th>
-				</tr>
-			</thead>
-			<tbody>
-				@ClusterRows(clusters)
-			</tbody>
-		</table>
+	@card.Card(card.Props{Class: "gap-0 overflow-hidden py-0"}) {
+		if len(clusters) == 0 {
+			@empty.Empty(empty.Props{Class: "py-24"}) {
+				@empty.Header() {
+					@empty.Media(empty.MediaProps{Variant: empty.MediaVariantIcon}) {
+						@icon.Boxes()
+					}
+					@empty.Title() {
+						No clusters
+					}
+				}
+			}
+		} else {
+			// Fixed column widths, so the columns don't move when a status changes.
+			@table.Table(table.Props{Class: "table-fixed"}) {
+				<colgroup>
+					<col style="width: 26%"/>
+					<col style="width: 13%"/>
+					<col style="width: 11%"/>
+					<col style="width: 8%"/>
+					<col style="width: 8%"/>
+					<col style="width: 11%"/>
+					<col style="width: 11%"/>
+					<col style="width: 6%"/>
+					<col style="width: 6%"/>
+				</colgroup>
+				@table.Header(table.HeaderProps{Class: "bg-muted/40"}) {
+					@table.Row() {
+						@head("Name")
+						@head("Status")
+						@head("Control plane")
+						@head("Workers")
+						@head("Version")
+						@head("API endpoint")
+						@head("LB pool")
+						@head("BGP")
+						@head("Age")
+					}
+				}
+				@table.Body() {
+					@ClusterRows(clusters)
+				}
+			}
+		}
+	}
+}
+
+templ head(text string) {
+	@table.Head(table.HeadProps{Class: "h-10 text-xs font-medium tracking-wide text-muted-foreground uppercase first:pl-5 last:pr-5"}) {
+		{ text }
+	}
+}
+
+templ cell() {
+	@table.Cell(table.CellProps{Class: "py-3 whitespace-normal break-words first:pl-5 last:pr-5"}) {
+		{ children... }
 	}
 }
 
 templ ClusterRows(clusters []kube.ClusterView) {
 	for _, c := range clusters {
-		<tr>
-			<td><a href={ templ.SafeURL(clusterURL(c.Name)) }>{ c.Name }</a></td>
-			<td>@StatusBadge(c.Status)</td>
-			<td>{ fmt.Sprintf("%d/%d", c.ControlPlaneReady, c.ControlPlaneDesired) }</td>
-			<td>{ fmt.Sprintf("%d/%d", c.WorkersReady, c.WorkersDesired) }</td>
-			<td>{ orDash(c.Version) }</td>
-			<td>{ orDash(c.Endpoint) }</td>
-			<td>{ orDash(c.LoadBalancer) }</td>
-			<td>
+		@table.Row() {
+			@cell() {
+				<a href={ templ.SafeURL(clusterURL(c.Name)) } class="font-medium text-foreground hover:text-primary hover:underline">{ c.Name }</a>
+			}
+			@cell() {
+				@StatusBadge(c.Status)
+			}
+			@cell() {
+				<span class="tabular-nums">{ fmt.Sprintf("%d/%d", c.ControlPlaneReady, c.ControlPlaneDesired) }</span>
+			}
+			@cell() {
+				<span class="tabular-nums">{ fmt.Sprintf("%d/%d", c.WorkersReady, c.WorkersDesired) }</span>
+			}
+			@cell() {
+				<span class="text-muted-foreground">{ orDash(c.Version) }</span>
+			}
+			@cell() {
+				<span class="font-mono text-xs">{ orDash(c.Endpoint) }</span>
+			}
+			@cell() {
+				<span class="font-mono text-xs">{ orDash(c.LoadBalancer) }</span>
+			}
+			@cell() {
 				if len(c.BGPPeers) > 0 && c.BGPState != kube.RemoteUnavailable {
-					<span class={ "badge", bgpSummaryClass(c) }>{ fmt.Sprintf("%d/%d", c.BGPEstablished(), len(c.BGPPeers)) }</span>
+					@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(bgpSummaryTone(c))}) {
+						{ fmt.Sprintf("%d/%d", c.BGPEstablished(), len(c.BGPPeers)) }
+					}
 				} else {
-					–
+					<span class="text-muted-foreground">–</span>
 				}
-			</td>
-			<td>{ age(c.Created) }</td>
-		</tr>
+			}
+			@cell() {
+				<span class="text-muted-foreground tabular-nums">{ age(c.Created) }</span>
+			}
+		}
 	}
 }
 
+// StatusBadge is the overall status of a cluster.
 templ StatusBadge(s kube.Status) {
-	<span class={ "badge", statusClass(s) }>
+	@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(statusTone(s))}) {
 		if s != kube.StatusReady && s != kube.StatusDegraded {
-			<span class="spinner" aria-hidden="true"></span>
+			@spinner.Spinner()
 		}
 		{ string(s) }
-	</span>
+	}
 }
 
-func bgpSummaryClass(c kube.ClusterView) string {
+func bgpSummaryTone(c kube.ClusterView) string {
 	if c.BGPEstablished() == len(c.BGPPeers) {
 		return "ok"
 	}
 	return "warn"
 }
 
-func clusterURL(name string) string {
-	return "/clusters/" + name
-}
-
-func statusClass(s kube.Status) string {
+func statusTone(s kube.Status) string {
 	switch s {
 	case kube.StatusReady:
 		return "ok"
 	case kube.StatusDegraded:
 		return "bad"
+	case kube.StatusUpdating:
+		return "warn"
 	case kube.StatusDeleting:
-		return "deleting"
+		return "neutral"
 	default:
 		return "busy"
 	}
+}
+
+// tone is the color of a badge: ok, busy (purple, in progress), warn, bad or neutral.
+func tone(t string) string {
+	switch t {
+	case "ok":
+		return "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+	case "busy":
+		return "border-primary/40 bg-primary/15 text-purple-300"
+	case "warn":
+		return "border-amber-500/30 bg-amber-500/10 text-amber-400"
+	case "bad":
+		return "border-red-500/30 bg-red-500/10 text-red-400"
+	default:
+		return "border-border bg-muted/50 text-muted-foreground"
+	}
+}
+
+func clusterURL(name string) string {
+	return "/clusters/" + name
 }
 
 func orDash(s string) string {

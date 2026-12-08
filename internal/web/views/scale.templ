@@ -1,0 +1,186 @@
+package views
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/kerwood/forge/components/alertdialog"
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/input"
+	"github.com/kerwood/forge/components/label"
+	"github.com/kerwood/forge/internal/kube"
+)
+
+const scaleDialogID = "scale-dialog"
+
+// scaleAction wraps a scale button, and shows why it is disabled. The hint is
+// on the wrapper, since a disabled button gets no mouse events.
+templ scaleAction(c *kube.ClusterView) {
+	// -my-1 keeps the row as high as the text next to it, so the tiles line up.
+	<div class="-my-1 shrink-0" title={ c.ScaleHint }>
+		{ children... }
+	</div>
+}
+
+// actionClass tints the scale buttons purple, so they are easy to see, also
+// when disabled and faded.
+const actionClass = "border-primary/40 bg-primary/15 text-purple-200 hover:bg-primary/30 hover:text-purple-100 " +
+	"dark:border-primary/40 dark:bg-primary/15 dark:hover:bg-primary/30"
+
+	// WorkersAction opens the scale dialog.
+
+templ WorkersAction(name string, c *kube.ClusterView) {
+	@scaleAction(c) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeXs, Class: actionClass, Disabled: !c.CanScale, Attributes: scaleDialogTrigger(name)}) {
+			Scale
+		}
+	}
+}
+
+// HAAction opens the dialog that turns control plane HA on or off.
+templ HAAction(name string, c *kube.ClusterView) {
+	@scaleAction(c) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeXs, Class: actionClass, Disabled: !c.CanScale, Attributes: haDialogTrigger(name)}) {
+			if c.HA {
+				Disable HA
+			} else {
+				Enable HA
+			}
+		}
+	}
+}
+
+const haDialogID = "ha-dialog"
+
+// haDialogTrigger opens the HA dialog, and loads its body from the current state.
+func haDialogTrigger(name string) templ.Attributes {
+	attrs := alertdialog.TriggerFor(haDialogID)
+	attrs["hx-get"] = clusterURL(name) + "/ha/form"
+	attrs["hx-target"] = "#ha-dialog-body"
+	attrs["hx-swap"] = "innerHTML"
+	return attrs
+}
+
+// HADialog confirms turning control plane HA on or off, like the delete
+// dialog. Its body is loaded when it opens, so it matches the current state.
+templ HADialog(name string, c *kube.ClusterView) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: haDialogID}) {
+		@alertdialog.Content() {
+			<div id="ha-dialog-body" class="contents">
+				@HADialogBody(name, c)
+			</div>
+		}
+	}
+}
+
+templ HADialogBody(name string, c *kube.ClusterView) {
+	@alertdialog.Header() {
+		@alertdialog.Title() {
+			if c.HA {
+				Disable control plane HA?
+			} else {
+				Enable control plane HA?
+			}
+		}
+		@alertdialog.Description() {
+			{ haDescription(c) }
+		}
+	}
+	<form id="ha-form" hx-post={ clusterURL(name) + "/ha" } hx-target="#ha-error" hx-disabled-elt="#ha-submit">
+		<input type="hidden" name="enable" value={ fmt.Sprint(!c.HA) }/>
+		<div id="ha-error"></div>
+	</form>
+	@alertdialog.Footer() {
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(haDialogID)}) {
+			Cancel
+		}
+		if c.HA {
+			@button.Button(button.Props{ID: "ha-submit", Type: button.TypeSubmit, Form: "ha-form", Variant: button.VariantDestructive}) {
+				Disable HA
+			}
+		} else {
+			@button.Button(button.Props{ID: "ha-submit", Type: button.TypeSubmit, Form: "ha-form"}) {
+				Enable HA
+			}
+		}
+	}
+}
+
+func haDescription(c *kube.ClusterView) string {
+	if c.HA {
+		return "This removes 2 control plane nodes, leaving 1, which takes a few minutes. " +
+			"The cluster keeps running, but without control plane redundancy."
+	}
+	return fmt.Sprintf("This adds 2 control plane nodes, for 3 in total, which takes a few minutes. "+
+		"With HA there is room for %d workers.", c.MaxWorkersHA)
+}
+
+// scaleDialogTrigger opens the dialog, and loads its body from the current state.
+func scaleDialogTrigger(name string) templ.Attributes {
+	attrs := alertdialog.TriggerFor(scaleDialogID)
+	attrs["hx-get"] = clusterURL(name) + "/scale/form"
+	attrs["hx-target"] = "#scale-dialog-body"
+	attrs["hx-swap"] = "innerHTML"
+	return attrs
+}
+
+// ScaleDialog sets the number of workers. Like the test dialog, it is outside
+// the part live updates replace, and its body is loaded when it opens.
+templ ScaleDialog(name string, c *kube.ClusterView) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: scaleDialogID}) {
+		@alertdialog.Content() {
+			<div id="scale-dialog-body" class="contents">
+				@ScaleDialogBody(name, c)
+			</div>
+		}
+	}
+}
+
+templ ScaleDialogBody(name string, c *kube.ClusterView) {
+	@alertdialog.Header() {
+		@alertdialog.Title() {
+			Scale the workers of { name }
+		}
+		@alertdialog.Description() {
+			{ workersHelp(c) }
+		}
+	}
+	<form id="scale-form" class="grid gap-2" hx-post={ clusterURL(name) + "/scale" } hx-target="#scale-error" hx-disabled-elt="#scale-submit">
+		@label.Label(label.Props{For: "scale-workers"}) {
+			Workers
+		}
+		@input.Input(input.Props{
+			ID:       "scale-workers",
+			Name:     "workers",
+			Type:     "number",
+			Value:    strconv.FormatInt(c.WorkersDesired, 10),
+			Required: true,
+			Attributes: templ.Attributes{
+				"min": "0",
+				"max": strconv.Itoa(c.MaxWorkers),
+			},
+		})
+		<div id="scale-error"></div>
+	</form>
+	@alertdialog.Footer() {
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(scaleDialogID)}) {
+			Cancel
+		}
+		@button.Button(button.Props{ID: "scale-submit", Type: button.TypeSubmit, Form: "scale-form"}) {
+			Scale
+		}
+	}
+}
+
+func workersHelp(c *kube.ClusterView) string {
+	s := fmt.Sprintf("0 to %d workers. New workers get the same size as the current ones.", c.MaxWorkers)
+	if !c.HA && c.MaxWorkers > c.MaxWorkersHA {
+		s += fmt.Sprintf(" To enable control plane HA later, keep it at %d or fewer.", c.MaxWorkersHA)
+	}
+	return s
+}
+
+// ScaleError is a refused scale request, shown in the dialog.
+templ ScaleError(msg string) {
+	<p class={ "rounded-md border px-3 py-2 text-sm " + tone("bad") }>{ msg }</p>
+}

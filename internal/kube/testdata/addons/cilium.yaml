@@ -14,7 +14,7 @@ spec:
   releaseName: cilium
   namespace: kube-system
   # Change this to upgrade Cilium on every matching cluster.
-  version: 1.0.1
+  version: 1.0.3
   options:
     wait: true
     timeout: 10m
@@ -24,7 +24,7 @@ spec:
     loadBalancerIPPools:
       - name: lb-pool
         cidrs:
-          - {{ index .Cluster.metadata.annotations "capi-console/lb-cidr" }}
+          - {{ index .Cluster.metadata.annotations "forge/lb-cidr" }}
 
     bgp:
       localASN: 64513 # The cluster's AS

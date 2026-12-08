@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Event
+metadata:
+  name: cilium-59qv7.18ee4b362976c6a2
+  namespace: kube-system
+involvedObject:
+  kind: Pod
+  name: cilium-59qv7
+  namespace: kube-system
+reason: Unhealthy
+message: 'Startup probe failed: Get "http://127.0.0.1:9879/healthz": dial tcp 127.0.0.1:9879: connect: connection refused'
+count: 3
+lastTimestamp: "2026-12-05T07:33:21Z"
+type: Warning

@@ -1,12 +1,13 @@
-# CAPI Console
+# Forge
 
 A small web console for creating Talos Kubernetes clusters on Proxmox with Cluster API. It runs in the
 CAPI management cluster, creates the CAPI resources of a cluster from a form, and updates the pages live
 as the clusters come up.
 
 - **Backend:** Go, with controller-runtime informers on `Cluster`, `Machine` and `HelmReleaseProxy`.
-- **Frontend:** server-rendered HTML with [templ](https://templ.guide), [htmx](https://htmx.org) and
-  [Pico CSS](https://picocss.com). No JavaScript build, the static files are embedded in the binary.
+- **Frontend:** server-rendered HTML with [templ](https://templ.guide) and [htmx](https://htmx.org),
+  styled with [shadcn-templ](https://shadcn-templ.com) components (formerly templUI) and Tailwind CSS,
+  in a dark theme with purple accents. The static files are embedded in the binary.
 - **Live updates:** server-sent events. Every change to a watched resource re-renders the affected
   fragment, which htmx swaps into the page.
 
@@ -24,7 +25,7 @@ Kubernetes API ──watch──► informers ──► broker ──► GET /ev
   `TalosControlPlane`, two `ProxmoxMachineTemplate`s, `TalosConfigTemplate` and `MachineDeployment`.
 - **Cilium** is installed by one shared `HelmChartProxy` with the `capi-cilium` chart, which the console
   applies at startup from `internal/kube/templates/helmchartproxy.yaml.tmpl`. It reads each cluster's
-  LoadBalancer pool from the `capi-console/lb-cidr` annotation on the `Cluster`.
+  LoadBalancer pool from the `forge/lb-cidr` annotation on the `Cluster`.
 - **Deleting a cluster** deletes the `Cluster`. CAPI deletes the machines and VMs, and Kubernetes deletes
   the slot claim once the `Cluster` is gone.
 - **Downloads** of the kubeconfig and talosconfig come from the `<cluster>-kubeconfig` and
@@ -51,7 +52,7 @@ rolling updates.
 
 A slot is claimed with a ConfigMap called `slot-<n>` in the `clusters` namespace. Creating it fails if it
 exists, so two clusters never get the same slot. The `Cluster` owns the claim, so Kubernetes frees the
-slot when the `Cluster` is deleted. The `Cluster` also has the slot in the `capi-console/slot` label.
+slot when the `Cluster` is deleted. The `Cluster` also has the slot in the `forge/slot` label.
 
 The router must accept the LoadBalancer pools of every slot from the cluster nodes, for example on
 RouterOS:
@@ -72,7 +73,23 @@ just dev    # live reload on .templ and .go changes
 just test
 ```
 
-The generated `*_templ.go` files are committed, so `go build` works without templ.
+The generated `*_templ.go` files and `internal/web/static/app.css` are committed, so `go build` works
+without templ or Tailwind.
+
+### UI components
+
+The components in `components/` come from [shadcn-templ](https://shadcn-templ.com) and are plain templ
+code owned by this project, like shadcn/ui. The theme (mauve base, purple accent, preset `b4NKJX1Iu`)
+is in `assets/css/globals.css`, and the page is always in dark mode (`class="dark"` on `<html>`).
+
+```sh
+just tools      # download the Tailwind CSS standalone CLI into bin/, once
+just css        # rebuild internal/web/static/app.css after changing classes
+just add tabs   # add more components
+```
+
+`just dev` rebuilds the CSS on changes too. Small behaviors the components don't cover, like the typed
+confirmation in the delete dialog, are in `internal/web/static/console.js`.
 
 `internal/kube/provision_test.go` renders the `homelab-1` cluster and compares it with the known working
 files in `internal/kube/testdata/homelab-1`.
@@ -80,9 +97,9 @@ files in `internal/kube/testdata/homelab-1`.
 ## Deploying
 
 ```sh
-just image && docker push ghcr.io/kerwood/capi-console:latest
+just image && docker push ghcr.io/kerwood/forge:latest
 kubectl apply -f deploy/
-kubectl -n capi-console port-forward svc/capi-console 8080:80
+kubectl -n forge port-forward svc/forge 8080:80
 ```
 
 The console has no login. Keep it off the internet, or put an authenticating proxy in front of it.

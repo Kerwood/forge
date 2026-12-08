@@ -18,10 +18,10 @@ import (
 	"github.com/a-h/templ"
 	"github.com/go-logr/logr"
 
-	"github.com/kerwood/capi-console/internal/broker"
-	"github.com/kerwood/capi-console/internal/config"
-	"github.com/kerwood/capi-console/internal/kube"
-	"github.com/kerwood/capi-console/internal/web/views"
+	"github.com/kerwood/forge/internal/broker"
+	"github.com/kerwood/forge/internal/config"
+	"github.com/kerwood/forge/internal/kube"
+	"github.com/kerwood/forge/internal/web/views"
 )
 
 //go:embed static
@@ -42,14 +42,27 @@ func (s *Server) Handler() http.Handler {
 	static, _ := fs.Sub(staticFiles, "static")
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/static/favicon.svg", http.StatusMovedPermanently)
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") })
 
 	mux.HandleFunc("GET /{$}", s.listClusters)
 	mux.HandleFunc("GET /clusters/new", s.newCluster)
 	mux.HandleFunc("GET /clusters/new/workers", s.workersField)
+	mux.HandleFunc("GET /clusters/new/version-warning", s.versionWarning)
 	mux.HandleFunc("POST /clusters", s.createCluster)
 	mux.HandleFunc("GET /clusters/{name}", s.showCluster)
 	mux.HandleFunc("POST /clusters/{name}/delete", s.deleteCluster)
+	mux.HandleFunc("GET /clusters/{name}/scale/form", s.scaleForm)
+	mux.HandleFunc("POST /clusters/{name}/scale", s.scaleWorkers)
+	mux.HandleFunc("GET /clusters/{name}/upgrade/form", s.upgradeForm)
+	mux.HandleFunc("POST /clusters/{name}/upgrade", s.upgrade)
+	mux.HandleFunc("GET /clusters/{name}/ha/form", s.haForm)
+	mux.HandleFunc("POST /clusters/{name}/ha", s.setHA)
+	mux.HandleFunc("GET /clusters/{name}/demo/form", s.demoForm)
+	mux.HandleFunc("POST /clusters/{name}/demo", s.deployDemo)
+	mux.HandleFunc("POST /clusters/{name}/demo/remove", s.removeDemo)
 	mux.HandleFunc("GET /clusters/{name}/kubeconfig", s.download("kubeconfig", "value"))
 	mux.HandleFunc("GET /clusters/{name}/talosconfig", s.download("talosconfig", "talosconfig"))
 	mux.HandleFunc("GET /events", s.events)
@@ -94,7 +107,7 @@ func (s *Server) newCluster(w http.ResponseWriter, r *http.Request) {
 		Config: s.config,
 		Usage:  usage,
 		Values: map[string]string{
-			"kubernetesVersion":    s.config.Kubernetes.Versions[0],
+			"kubernetesVersion":    s.config.Kubernetes.Versions[0].Version,
 			"controlPlaneReplicas": "1",
 			"workers":              "2",
 			"workerCores":          strconv.Itoa(d.Cores),
@@ -106,6 +119,12 @@ func (s *Server) newCluster(w http.ResponseWriter, r *http.Request) {
 
 // workersField re-renders the workers input with the limit for the chosen
 // number of control plane nodes, and lowers the value if it is above it.
+// versionWarning is the warning of the picked Kubernetes version, if it has one.
+func (s *Server) versionWarning(w http.ResponseWriter, r *http.Request) {
+	v, _ := s.config.Kubernetes.Version(r.URL.Query().Get("kubernetesVersion"))
+	s.render(w, r, views.VersionWarning(v.Warning))
+}
+
 func (s *Server) workersField(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	cp, _ := strconv.Atoi(q.Get("controlPlaneReplicas"))
@@ -167,6 +186,164 @@ func (s *Server) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("deleting cluster", "name", name)
 	w.Header().Set("HX-Redirect", "/")
+}
+
+// scaleForm is the body of the scale dialog, from the cluster's current
+// state. It is loaded each time the dialog opens.
+func (s *Server) scaleForm(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, err := s.kube.Cluster(r.Context(), name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if c == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, views.ScaleDialogBody(name, c))
+}
+
+// scaleWorkers sets the number of workers. A refusal is shown in the dialog;
+// on success the page is reloaded, which closes it.
+func (s *Server) scaleWorkers(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	n, err := strconv.Atoi(strings.TrimSpace(r.FormValue("workers")))
+	if err != nil {
+		s.render(w, r, views.ScaleError("Enter a number of workers."))
+		return
+	}
+	if err := s.kube.ScaleWorkers(r.Context(), name, n); err != nil {
+		var refused *kube.ScaleError
+		if !errors.As(err, &refused) {
+			s.log.Error(err, "scaling workers", "cluster", name)
+		}
+		s.render(w, r, views.ScaleError(err.Error()))
+		return
+	}
+	s.log.Info("scaling workers", "cluster", name, "workers", n)
+	w.Header().Set("HX-Refresh", "true")
+}
+
+// upgradeForm is the body of the upgrade dialog, from the cluster's current
+// state. It is loaded each time the dialog opens.
+func (s *Server) upgradeForm(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, err := s.kube.Cluster(r.Context(), name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if c == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, views.UpgradeDialogBody(name, c))
+}
+
+// upgrade starts upgrading a cluster. A refusal is shown in the dialog; on
+// success the page is reloaded, which closes it.
+func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	target := r.FormValue("version")
+	if err := s.kube.StartUpgrade(r.Context(), name, target); err != nil {
+		var refused *kube.ScaleError
+		if !errors.As(err, &refused) {
+			s.log.Error(err, "starting an upgrade", "cluster", name)
+		}
+		s.render(w, r, views.ScaleError(err.Error()))
+		return
+	}
+	s.log.Info("upgrading", "cluster", name, "version", target)
+	w.Header().Set("HX-Refresh", "true")
+}
+
+// haForm is the body of the HA dialog, from the cluster's current state. It
+// is loaded each time the dialog opens.
+func (s *Server) haForm(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, err := s.kube.Cluster(r.Context(), name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if c == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, views.HADialogBody(name, c))
+}
+
+// setHA turns control plane HA on or off. A refusal is shown in the dialog;
+// on success the page is reloaded, which closes it.
+func (s *Server) setHA(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	ha := r.FormValue("enable") == "true"
+	if err := s.kube.SetControlPlaneHA(r.Context(), name, ha); err != nil {
+		var refused *kube.ScaleError
+		if !errors.As(err, &refused) {
+			s.log.Error(err, "setting control plane HA", "cluster", name)
+		}
+		s.render(w, r, views.ScaleError(err.Error()))
+		return
+	}
+	s.log.Info("setting control plane HA", "cluster", name, "ha", ha)
+	w.Header().Set("HX-Refresh", "true")
+}
+
+// demoForm is the body of the demo dialog, from the demo's current state. It
+// is loaded each time the dialog opens.
+func (s *Server) demoForm(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, err := s.kube.Cluster(r.Context(), name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if c == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, views.DemoDialogBody(name, c))
+}
+
+// deployDemo deploys or changes the whoami demo. An error is shown in the
+// dialog; on success the page is reloaded, which closes it.
+func (s *Server) deployDemo(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	o := kube.DemoOptions{
+		Gateway: r.PostForm.Get("gateway") == "on",
+		NetBird: r.PostForm.Get("netbird") == "on",
+		Domain:  r.PostForm.Get("domain"),
+	}
+	if msg := o.Validate(); msg != "" {
+		s.render(w, r, views.DemoError(msg))
+		return
+	}
+	if err := s.kube.DeployDemo(r.Context(), name, o); err != nil {
+		s.log.Error(err, "deploying the demo", "cluster", name)
+		s.render(w, r, views.DemoError(err.Error()))
+		return
+	}
+	s.log.Info("deployed the demo", "cluster", name, "gateway", o.Gateway, "netbird", o.NetBird, "domain", o.Domain)
+	w.Header().Set("HX-Refresh", "true")
+}
+
+// removeDemo removes the whoami demo. An error is shown in the dialog; on
+// success the page is reloaded, which closes it.
+func (s *Server) removeDemo(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := s.kube.RemoveDemo(r.Context(), name); err != nil {
+		s.log.Error(err, "removing the demo", "cluster", name)
+		s.render(w, r, views.DemoError(err.Error()))
+		return
+	}
+	s.log.Info("removed the demo", "cluster", name)
+	w.Header().Set("HX-Refresh", "true")
 }
 
 // download serves a key of the <cluster>-<suffix> Secret as a file.

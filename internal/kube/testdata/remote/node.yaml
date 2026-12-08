@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Node
+metadata:
+  name: bgp-test-worker-k8cnx-swx5r
+status:
+  allocatable:
+    cpu: 1950m
+    ephemeral-storage: "7254887617"
+    hugepages-2Mi: "0"
+    memory: 3496340Ki
+    pods: "110"

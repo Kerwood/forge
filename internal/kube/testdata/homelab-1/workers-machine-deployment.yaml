@@ -1,7 +1,7 @@
 apiVersion: cluster.x-k8s.io/v1beta2
 kind: MachineDeployment
 metadata:
-  name: homelab-1-worker
+  name: homelab-1-w
 spec:
   clusterName: homelab-1
   replicas: 2
@@ -18,8 +18,8 @@ spec:
         configRef:
           apiGroup: bootstrap.cluster.x-k8s.io
           kind: TalosConfigTemplate
-          name: homelab-1-worker
+          name: homelab-1-w
       infrastructureRef:
         apiGroup: infrastructure.cluster.x-k8s.io
         kind: ProxmoxMachineTemplate
-        name: homelab-1-worker
+        name: homelab-1-w

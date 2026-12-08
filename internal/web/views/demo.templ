@@ -1,0 +1,292 @@
+package views
+
+import (
+	"github.com/kerwood/forge/components/alertdialog"
+	"github.com/kerwood/forge/components/badge"
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/card"
+	"github.com/kerwood/forge/components/icon"
+	"github.com/kerwood/forge/components/input"
+	"github.com/kerwood/forge/components/label"
+	"github.com/kerwood/forge/components/spinner"
+	"github.com/kerwood/forge/internal/kube"
+)
+
+const (
+	demoDialogID       = "demo-dialog"
+	demoRemoveDialogID = "demo-remove-dialog"
+)
+
+// DemoRemoveDialog confirms removing the test, like the delete dialog. It is
+// outside the part of the page live updates replace.
+templ DemoRemoveDialog(name string) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: demoRemoveDialogID}) {
+		@alertdialog.Content() {
+			@alertdialog.Header() {
+				@alertdialog.Title() {
+					Remove the Gateway & Proxy test?
+				}
+				@alertdialog.Description() {
+					This removes the whoami app, its Gateway and its NetBird Proxy service from
+					the <strong class="font-medium text-foreground">default</strong> namespace of { name }.
+				}
+			}
+			<form id="demo-remove-form" hx-post={ clusterURL(name) + "/demo/remove" } hx-target="#demo-remove-error" hx-disabled-elt="#demo-remove-submit">
+				<div id="demo-remove-error"></div>
+			</form>
+			@alertdialog.Footer() {
+				@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(demoRemoveDialogID)}) {
+					Cancel
+				}
+				@button.Button(button.Props{ID: "demo-remove-submit", Type: button.TypeSubmit, Form: "demo-remove-form", Variant: button.VariantDestructive}) {
+					Remove
+				}
+			}
+		}
+	}
+}
+
+// DemoCard shows the Gateway & Proxy test: the whoami demo app, to test a cluster with,
+// through the Cilium Gateway, the NetBird proxy, or both. The links and their
+// state update live.
+templ DemoCard(name string, c *kube.ClusterView) {
+	{{ d := c.Demo }}
+	// The buttons work only while the cluster can be reached, and not while
+	// the demo is being removed.
+	{{ reachable := c.BGPState == kube.RemoteConnected && !d.Removing }}
+	@card.Card(card.Props{Class: "mb-6 gap-0 overflow-hidden py-0"}) {
+		<div class="flex items-center justify-between gap-4 px-5 py-3">
+			<h2 class="flex items-center gap-2 font-medium">
+				Gateway & Proxy test
+				// Only while something happens: no badge once it runs.
+				if d.Removing {
+					@demoBadge(false, "", "Removing")
+				} else if d.Deployed && !d.Ready {
+					@demoBadge(false, "", "Starting")
+				}
+			</h2>
+			<span class="flex items-center gap-2" title={ demoButtonHint(d, reachable) }>
+				if d.Deployed {
+					@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Disabled: !reachable, Attributes: demoDialogTrigger(name)}) {
+						Change
+					}
+					@button.Button(button.Props{
+						Variant:    button.VariantDestructive,
+						Size:       button.SizeSm,
+						Disabled:   !reachable,
+						Attributes: alertdialog.TriggerFor(demoRemoveDialogID),
+					}) {
+						Remove
+					}
+				} else {
+					@button.Button(button.Props{Size: button.SizeSm, Disabled: !reachable, Attributes: demoDialogTrigger(name)}) {
+						@icon.Rocket(icon.Props{Attributes: templ.Attributes{"data-icon": "inline-start"}})
+						Deploy
+					}
+				}
+			</span>
+		</div>
+		// Nothing below the header until it is deployed.
+		if d.Deployed {
+			<div class="border-t border-border px-5 py-4 text-sm">
+				<dl class="grid grid-cols-[9rem_1fr] gap-x-6 gap-y-3">
+					<dt class="text-muted-foreground">Cilium Gateway</dt>
+					<dd class="flex items-center gap-2">
+						if !d.Gateway {
+							<span class="text-muted-foreground">Off</span>
+						} else if d.GatewayAddress == "" {
+							@provisioning()
+						} else {
+							@demoLink("http://" + d.GatewayAddress)
+						}
+					</dd>
+					<dt class="text-muted-foreground">NetBird Proxy</dt>
+					<dd class="flex items-center gap-2">
+						if !d.NetBird {
+							<span class="text-muted-foreground">Off</span>
+						} else if d.ProxyReady {
+							@demoLink("https://" + d.Domain)
+						} else if proxyStarting(d.ProxyReason) {
+							@provisioning()
+						} else {
+							// A real problem, like a domain another service uses.
+							<span class={ "rounded-md border px-2 py-1 text-xs " + tone("bad") }>{ orDash(d.ProxyMessage) }</span>
+						}
+					</dd>
+				</dl>
+			</div>
+		}
+	}
+}
+
+templ demoLink(url string) {
+	<a class="font-mono text-xs text-primary hover:underline" href={ templ.SafeURL(url + "/") } target="_blank" rel="noopener">{ url }</a>
+}
+
+templ provisioning() {
+	<span class="flex items-center gap-2 text-muted-foreground">
+		@spinner.Spinner()
+		Provisioning
+	</span>
+}
+
+// proxyStarting reports whether a ProxyService that isn't ready yet is only
+// waiting: for its first sync, or for the Service and its LoadBalancer IP.
+// Other reasons are problems to show.
+func proxyStarting(reason string) bool {
+	switch reason {
+	case "", "NoLoadBalancerIP", "ServiceNotFound":
+		return true
+	default:
+		return false
+	}
+}
+
+templ demoBadge(ok bool, okText, notOkText string) {
+	if ok {
+		@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone("ok")}) {
+			{ okText }
+		}
+	} else {
+		@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone("busy")}) {
+			@spinner.Spinner()
+			{ notOkText }
+		}
+	}
+}
+
+func demoButtonHint(d kube.DemoView, reachable bool) string {
+	switch {
+	case d.Removing:
+		return "The test is being removed."
+	case !reachable:
+		return "Available once the cluster's API can be reached."
+	default:
+		return ""
+	}
+}
+
+// netBirdProxyReady reports whether the NetBird proxy operator runs in the
+// cluster, which the NetBird option needs.
+func netBirdProxyReady(c *kube.ClusterView) bool {
+	for _, a := range c.Addons {
+		if a.Name == "NetBird Proxy" {
+			return a.Ready
+		}
+	}
+	return false
+}
+
+// DemoDialog deploys the demo, or changes how it is exposed. It is outside the
+// part of the page live updates replace, so they don't reset the form. Its
+// body is loaded again each time it is opened, see demoDialogTrigger, so it
+// starts from the demo's current state, not the state when the page loaded.
+templ DemoDialog(name string, c *kube.ClusterView) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: demoDialogID}) {
+		@alertdialog.Content() {
+			<div id="demo-dialog-body" class="contents">
+				@DemoDialogBody(name, c)
+			</div>
+		}
+	}
+}
+
+// demoDialogTrigger opens the dialog, and loads its body from the current state.
+func demoDialogTrigger(name string) templ.Attributes {
+	attrs := alertdialog.TriggerFor(demoDialogID)
+	attrs["hx-get"] = clusterURL(name) + "/demo/form"
+	attrs["hx-target"] = "#demo-dialog-body"
+	attrs["hx-swap"] = "innerHTML"
+	return attrs
+}
+
+// DemoDialogBody is the dialog's content, also served on its own when the
+// dialog opens. So it doesn't depend on the dialog around it: Cancel closes
+// the dialog by its ID.
+templ DemoDialogBody(name string, c *kube.ClusterView) {
+	{{ d := c.Demo }}
+	{{ netbird := netBirdProxyReady(c) }}
+	{{ netbirdChecked := netbird && (!d.Deployed || d.NetBird) }}
+	{{ domain := c.DemoDomain }}
+	if d.NetBird {
+		{{ domain = d.Domain }}
+	}
+	@alertdialog.Header() {
+		@alertdialog.Title() {
+			if d.Deployed {
+				Change the Gateway & Proxy test
+			} else {
+				Deploy the Gateway & Proxy test
+			}
+		}
+		@alertdialog.Description() {
+			A small whoami app, deployed to the <strong class="font-medium text-foreground">default</strong> namespace of { name }. Choose how to reach it.
+		}
+	}
+	<form id="demo-form" class="grid gap-4" hx-post={ clusterURL(name) + "/demo" } hx-target="#demo-error" hx-disabled-elt="#demo-submit">
+		@demoCheckbox("gateway", "Cilium Gateway", "On the Gateway's LoadBalancer IP, over plain HTTP.", !d.Deployed || d.Gateway, true, "")
+		// The domain is only used for the NetBird proxy, so the checkbox
+		// enables and disables it, see static/console.js.
+		@demoCheckbox("netbird", "NetBird Proxy", netbirdHelp(netbird), netbirdChecked, netbird, "demo-domain")
+		<div class="grid gap-2">
+			@label.Label(label.Props{For: "demo-domain"}) {
+				Domain
+			}
+			@input.Input(input.Props{
+				ID:          "demo-domain",
+				Name:        "domain",
+				Value:       domain,
+				Placeholder: "whoami.example.com",
+				Disabled:    !netbirdChecked,
+				Attributes:  templ.Attributes{"autocomplete": "off", "spellcheck": "false"},
+			})
+			<p class="text-xs text-muted-foreground">For the NetBird Proxy: a domain it serves.</p>
+		</div>
+		<div id="demo-error"></div>
+	</form>
+	@alertdialog.Footer() {
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(demoDialogID)}) {
+			Cancel
+		}
+		@button.Button(button.Props{ID: "demo-submit", Type: button.TypeSubmit, Form: "demo-form"}) {
+			if d.Deployed {
+				Apply
+			} else {
+				Deploy
+			}
+		}
+	}
+}
+
+func netbirdHelp(available bool) string {
+	if !available {
+		return "Not available: the NetBird Proxy add-on isn't ready in this cluster."
+	}
+	return "Public on the domain below, behind NetBird SSO."
+}
+
+// demoCheckbox is a checkbox. With toggles set, it enables the input with
+// that ID while checked.
+templ demoCheckbox(name, title, help string, checked, enabled bool, toggles string) {
+	<label class={ "flex items-start gap-3", templ.KV("opacity-60", !enabled) }>
+		<input
+			type="checkbox"
+			name={ name }
+			class="mt-0.5 size-4 accent-primary"
+			checked?={ checked }
+			disabled?={ !enabled }
+			if toggles != "" {
+				data-toggles={ toggles }
+			}
+		/>
+		<span class="grid gap-0.5">
+			<span class="text-sm font-medium">{ title }</span>
+			<span class="text-xs text-muted-foreground">{ help }</span>
+		</span>
+	</label>
+}
+
+// DemoError is a problem with the demo form, shown in the dialog.
+templ DemoError(msg string) {
+	<p class={ "rounded-md border px-3 py-2 text-sm " + tone("bad") }>{ msg }</p>
+}

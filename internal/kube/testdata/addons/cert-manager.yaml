@@ -1,0 +1,22 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: cert-manager
+spec:
+  clusterSelector:
+    matchExpressions:
+      - key: forge/slot
+        operator: Exists
+  repoURL: https://charts.jetstack.io
+  chartName: cert-manager
+  releaseName: cert-manager
+  namespace: cert-manager
+  version: v1.21.3
+  options:
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    crds:
+      enabled: true

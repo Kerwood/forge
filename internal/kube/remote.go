@@ -2,13 +2,15 @@ package kube
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -59,11 +61,22 @@ type remotes struct {
 type remote struct {
 	cancel context.CancelFunc
 
-	mu       sync.Mutex
-	state    RemoteState
-	err      string
-	informer toolscache.SharedIndexInformer
+	mu    sync.Mutex
+	state RemoteState
+	err   string
+	// The running informers, by resource. Nil while disconnected, so stale
+	// data is never shown.
+	informers map[schema.GroupVersionResource]toolscache.SharedIndexInformer
+	// The client of the current connection, nil while disconnected.
+	client dynamic.Interface
+	// The Helm releases read so far, see release.
+	releases map[string]*releaseEntry
 }
+
+var (
+	nodeGVR  = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
+	eventGVR = schema.GroupVersionResource{Version: "v1", Resource: "events"}
+)
 
 func newRemotes(k *Kube) *remotes {
 	return &remotes{k: k, watches: map[string]*remote{}}
@@ -81,7 +94,7 @@ func (r *remotes) sync(ctx context.Context, c *unstructured.Unstructured, delete
 	switch {
 	case want && !running:
 		wctx, cancel := context.WithCancel(ctx)
-		w = &remote{cancel: cancel, state: RemoteConnecting}
+		w = &remote{cancel: cancel, state: RemoteConnecting, releases: map[string]*releaseEntry{}}
 		r.watches[name] = w
 		go r.run(wctx, name, w)
 	case !want && running:
@@ -101,7 +114,8 @@ func (r *remotes) run(ctx context.Context, name string, w *remote) {
 		}
 		log.V(1).Info("workload cluster watch stopped, retrying", "error", err)
 		w.mu.Lock()
-		w.informer = nil // Don't show stale sessions while disconnected.
+		w.informers = nil
+		w.client = nil
 		w.mu.Unlock()
 		w.set(RemoteUnavailable, err)
 		r.k.publishCluster(name)
@@ -124,42 +138,102 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 	if err != nil {
 		return fmt.Errorf("parsing kubeconfig: %w", err)
 	}
-	cfg.UserAgent = "capi-console"
+	cfg.UserAgent = "forge"
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return err
 	}
-	res := client.Resource(bgpNodeConfigGVR)
-
-	// Wait until Cilium has created its CRDs, which is after the control plane is up.
-	if err := r.probe(ctx, res); err != nil {
+	if err := probe(ctx, client.Resource(nodeGVR)); err != nil {
 		return err
 	}
 
 	wctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	factory := dynamicinformer.NewDynamicSharedInformerFactory(client, 0)
-	inf := factory.ForResource(bgpNodeConfigGVR).Informer()
-	publish := func(any) {
-		w.set(RemoteConnected, nil)
-		r.k.publishCluster(name)
-	}
-	inf.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
-		AddFunc:    publish,
-		UpdateFunc: func(_, o any) { publish(o) },
-		DeleteFunc: publish,
-	})
-	inf.SetWatchErrorHandler(func(_ *toolscache.Reflector, err error) {
-		if w.set(RemoteUnavailable, err) {
+	w.mu.Lock()
+	w.informers = map[schema.GroupVersionResource]toolscache.SharedIndexInformer{}
+	w.client = client
+	w.mu.Unlock()
+
+	start := func(f dynamicinformer.DynamicSharedInformerFactory, gvr schema.GroupVersionResource) error {
+		inf := f.ForResource(gvr).Informer()
+		publish := func(any) {
+			w.set(RemoteConnected, nil)
 			r.k.publishCluster(name)
 		}
+		inf.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
+			AddFunc:    publish,
+			UpdateFunc: func(_, o any) { publish(o) },
+			DeleteFunc: publish,
+		})
+		inf.SetWatchErrorHandler(func(_ *toolscache.Reflector, err error) {
+			if w.set(RemoteUnavailable, err) {
+				r.k.publishCluster(name)
+			}
+		})
+		go inf.Run(wctx.Done())
+		if !toolscache.WaitForCacheSync(wctx.Done(), inf.HasSynced) {
+			return fmt.Errorf("watch of %s did not sync", gvr.Resource)
+		}
+		w.mu.Lock()
+		if w.informers != nil {
+			w.informers[gvr] = inf
+		}
+		w.mu.Unlock()
+		return nil
+	}
+
+	all := dynamicinformer.NewDynamicSharedInformerFactory(client, 0)
+	// Only warnings. Normal events are frequent and not interesting here.
+	warnings := dynamicinformer.NewFilteredDynamicSharedInformerFactory(client, 0, metav1.NamespaceAll, func(o *metav1.ListOptions) {
+		o.FieldSelector = "type=Warning"
 	})
-	w.mu.Lock()
-	w.informer = inf
-	w.mu.Unlock()
-	go inf.Run(wctx.Done())
-	if !toolscache.WaitForCacheSync(wctx.Done(), inf.HasSynced) {
-		return errors.New("watch did not sync")
+	if err := start(all, nodeGVR); err != nil {
+		return err
+	}
+	if err := start(warnings, eventGVR); err != nil {
+		return err
+	}
+	// The whoami demo's objects, by their name in its namespace.
+	demo := dynamicinformer.NewFilteredDynamicSharedInformerFactory(client, 0, DemoNamespace, func(o *metav1.ListOptions) {
+		o.FieldSelector = "metadata.name=" + demoName
+	})
+	if err := start(demo, deploymentGVR); err != nil {
+		return err
+	}
+	// Kinds whose CRDs come after the control plane is up: Cilium's BGP
+	// CRDs, the Gateway API CRDs Cilium's chart installs, and the
+	// ProxyService of the NetBird proxy operator. Each watch starts once its
+	// CRD exists, checked on every probe.
+	optional := []struct {
+		factory dynamicinformer.DynamicSharedInformerFactory
+		gvr     schema.GroupVersionResource
+		started bool
+	}{
+		{factory: all, gvr: bgpNodeConfigGVR},
+		{factory: demo, gvr: gatewayGVR},
+		{factory: demo, gvr: proxyServiceGVR},
+	}
+	startOptional := func() error {
+		for i := range optional {
+			o := &optional[i]
+			if o.started {
+				continue
+			}
+			if err := probe(ctx, client.Resource(o.gvr)); err != nil {
+				if apierrors.IsNotFound(err) {
+					continue
+				}
+				return err
+			}
+			o.started = true
+			if err := start(o.factory, o.gvr); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := startOptional(); err != nil {
+		return err
 	}
 	w.set(RemoteConnected, nil)
 	r.k.publishCluster(name)
@@ -174,9 +248,12 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
-			err := r.probe(ctx, res)
+			err := probe(ctx, client.Resource(nodeGVR))
 			if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
 				return err
+			}
+			if err == nil {
+				err = startOptional()
 			}
 			state := RemoteConnected
 			if err != nil {
@@ -189,13 +266,10 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 	}
 }
 
-func (r *remotes) probe(ctx context.Context, res dynamic.NamespaceableResourceInterface) error {
+func probe(ctx context.Context, res dynamic.NamespaceableResourceInterface) error {
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_, err := res.List(pctx, metav1.ListOptions{Limit: 1})
-	if apierrors.IsNotFound(err) {
-		return errors.New("Cilium is not installed yet")
-	}
 	return err
 }
 
@@ -212,36 +286,135 @@ func (w *remote) set(state RemoteState, err error) bool {
 	return changed
 }
 
-// peers returns the BGP sessions of a cluster, and the state of the connection.
-func (r *remotes) peers(name string) ([]BGPPeerView, RemoteState, string) {
+// remoteData is what the console shows from a workload cluster.
+type remoteData struct {
+	State    RemoteState
+	Error    string
+	Peers    []BGPPeerView
+	Nodes    map[string]NodeCapacity
+	Warnings []EventView
+	Demo     DemoView
+}
+
+// client returns the client of a workload cluster's current connection, or
+// nil when it isn't connected.
+func (r *remotes) client(name string) dynamic.Interface {
 	r.mu.Lock()
 	w := r.watches[name]
 	r.mu.Unlock()
 	if w == nil {
-		return nil, RemoteNone, ""
+		return nil
 	}
 	w.mu.Lock()
-	state, msg, inf := w.state, w.err, w.informer
-	w.mu.Unlock()
-	if inf == nil {
-		return nil, state, msg
-	}
+	defer w.mu.Unlock()
+	return w.client
+}
 
-	var peers []BGPPeerView
-	for _, o := range inf.GetStore().List() {
-		u, ok := o.(*unstructured.Unstructured)
-		if !ok {
-			continue
-		}
-		peers = append(peers, nodePeers(u)...)
+// data returns the current data of a cluster's workload cluster.
+func (r *remotes) data(name string) remoteData {
+	r.mu.Lock()
+	w := r.watches[name]
+	r.mu.Unlock()
+	if w == nil {
+		return remoteData{State: RemoteNone}
 	}
-	sort.Slice(peers, func(i, j int) bool {
-		if peers[i].Node != peers[j].Node {
-			return peers[i].Node < peers[j].Node
+	w.mu.Lock()
+	d := remoteData{State: w.state, Error: w.err}
+	infs := map[schema.GroupVersionResource]toolscache.SharedIndexInformer{}
+	for k, v := range w.informers {
+		infs[k] = v
+	}
+	w.mu.Unlock()
+
+	list := func(gvr schema.GroupVersionResource, fn func(*unstructured.Unstructured)) {
+		if inf, ok := infs[gvr]; ok {
+			for _, o := range inf.GetStore().List() {
+				if u, ok := o.(*unstructured.Unstructured); ok {
+					fn(u)
+				}
+			}
 		}
-		return peers[i].Peer < peers[j].Peer
+	}
+	list(bgpNodeConfigGVR, func(u *unstructured.Unstructured) { d.Peers = append(d.Peers, nodePeers(u)...) })
+	sort.Slice(d.Peers, func(i, j int) bool {
+		if d.Peers[i].Node != d.Peers[j].Node {
+			return d.Peers[i].Node < d.Peers[j].Node
+		}
+		return d.Peers[i].Peer < d.Peers[j].Peer
 	})
-	return peers, state, msg
+	d.Nodes = map[string]NodeCapacity{}
+	list(nodeGVR, func(u *unstructured.Unstructured) { d.Nodes[u.GetName()] = nodeCapacity(u) })
+	list(eventGVR, func(u *unstructured.Unstructured) { d.Warnings = append(d.Warnings, eventView(u)) })
+	var deployments, gateways, proxies []*unstructured.Unstructured
+	list(deploymentGVR, func(u *unstructured.Unstructured) { deployments = append(deployments, u) })
+	list(gatewayGVR, func(u *unstructured.Unstructured) { gateways = append(gateways, u) })
+	list(proxyServiceGVR, func(u *unstructured.Unstructured) { proxies = append(proxies, u) })
+	d.Demo = demoView(deployments, gateways, proxies)
+	sort.Slice(d.Warnings, func(i, j int) bool { return d.Warnings[i].Time.After(d.Warnings[j].Time) })
+	return d
+}
+
+// NodeCapacity is what a node offers to pods: allocatable CPU and memory,
+// after what the system reserves, and the most pods it runs.
+type NodeCapacity struct {
+	CPU     string
+	Memory  string
+	MaxPods string
+}
+
+func nodeCapacity(u *unstructured.Unstructured) NodeCapacity {
+	q := func(field string) (resource.Quantity, bool) {
+		s, _, _ := unstructured.NestedString(u.Object, "status", "allocatable", field)
+		v, err := resource.ParseQuantity(s)
+		return v, err == nil && s != ""
+	}
+	var c NodeCapacity
+	if v, ok := q("cpu"); ok {
+		c.CPU = strconv.FormatFloat(float64(v.MilliValue())/1000, 'f', -1, 64)
+	}
+	if v, ok := q("memory"); ok {
+		c.Memory = fmt.Sprintf("%.1f GB", float64(v.Value())/(1<<30))
+	}
+	if v, ok := q("pods"); ok {
+		c.MaxPods = v.String()
+	}
+	return c
+}
+
+// EventView is a Warning event in the workload cluster.
+type EventView struct {
+	Time      time.Time
+	Namespace string
+	Kind      string
+	Name      string
+	Reason    string
+	Message   string
+	Count     int64
+}
+
+func eventView(u *unstructured.Unstructured) EventView {
+	e := EventView{
+		Namespace: str(u, "involvedObject", "namespace"),
+		Kind:      str(u, "involvedObject", "kind"),
+		Name:      str(u, "involvedObject", "name"),
+		Reason:    str(u, "reason"),
+		Message:   strings.TrimSpace(str(u, "message")),
+		Count:     num(u, "count"),
+	}
+	// Newer components only fill in some of the time fields.
+	for _, f := range [][]string{{"series", "lastObservedTime"}, {"lastTimestamp"}, {"eventTime"}, {"firstTimestamp"}} {
+		if t, err := time.Parse(time.RFC3339Nano, str(u, f...)); err == nil {
+			e.Time = t
+			break
+		}
+	}
+	if e.Time.IsZero() {
+		e.Time = u.GetCreationTimestamp().Time
+	}
+	if n := num(u, "series", "count"); n > e.Count {
+		e.Count = n
+	}
+	return e
 }
 
 // nodePeers reads the sessions of one CiliumBGPNodeConfig. Peers come from

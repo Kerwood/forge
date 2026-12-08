@@ -1,0 +1,165 @@
+[[- /*
+The add-ons of every cluster: the shared HelmChartProxies that install
+Cilium, cert-manager, the NetBird operator and the NetBird proxy operator, and
+the ClusterResourceSet with the NetBird API key. Rendered with the config at startup, with [[ ]] as delimiters, since
+the {{ }} in valuesTemplate are rendered later by the add-on provider, once for
+each cluster.
+*/ -]]
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: cilium
+spec:
+  clusterSelector:
+    matchLabels:
+      cni: cilium
+  repoURL: [[ .Cilium.ChartRepo ]]
+  chartName: [[ .Cilium.ChartName ]]
+  releaseName: cilium
+  namespace: kube-system
+  version: [[ .Cilium.ChartVersion ]]
+  options:
+    wait: true
+    timeout: 10m
+  valuesTemplate: |
+    loadBalancerIPPools:
+      - name: lb-pool
+        cidrs:
+          - {{ index .Cluster.metadata.annotations "forge/lb-cidr" }}
+    bgp:
+      localASN: [[ .Cilium.LocalASN ]]
+      peers:
+        [[- range .Cilium.Peers ]]
+        - name: [[ .Name ]]
+          address: [[ .Address ]]
+          asn: [[ .ASN ]]
+        [[- end ]]
+      timers:
+        connectRetryTimeSeconds: [[ .Cilium.Timers.ConnectRetryTimeSeconds ]]
+        holdTimeSeconds: [[ .Cilium.Timers.HoldTimeSeconds ]]
+        keepAliveTimeSeconds: [[ .Cilium.Timers.KeepAliveTimeSeconds ]]
+---
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: cert-manager
+spec:
+  # Every cluster Forge created.
+  clusterSelector:
+    matchExpressions:
+      - key: forge/slot
+        operator: Exists
+  repoURL: [[ .CertManager.ChartRepo ]]
+  chartName: [[ .CertManager.ChartName ]]
+  releaseName: cert-manager
+  namespace: cert-manager
+  version: [[ .CertManager.ChartVersion ]]
+  options:
+    # The startupapicheck hook only finishes once the pods run, which needs
+    # Cilium, so the install can take a few minutes on a new cluster.
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    crds:
+      enabled: true
+[[- if .NetBird.APIKey ]]
+---
+# The NetBird API key, as manifests the ClusterResourceSet below applies in
+# every cluster. This keeps the key out of the HelmChartProxy values.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: netbird-api-key
+type: addons.cluster.x-k8s.io/resource-set
+stringData:
+  netbird.yaml: |
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: netbird
+    ---
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: netbird-mgmt-api-key
+      namespace: netbird
+    stringData:
+      NB_API_KEY: [[ quote .NetBird.APIKey ]]
+---
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: netbird
+spec:
+  # Reapplied when the key changes.
+  strategy: Reconcile
+  clusterSelector:
+    matchExpressions:
+      - key: forge/slot
+        operator: Exists
+  resources:
+    - kind: Secret
+      name: netbird-api-key
+---
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: netbird
+spec:
+  clusterSelector:
+    matchExpressions:
+      - key: forge/slot
+        operator: Exists
+  repoURL: [[ .NetBird.ChartRepo ]]
+  chartName: [[ .NetBird.ChartName ]]
+  releaseName: netbird-operator
+  namespace: netbird
+  version: [[ .NetBird.ChartVersion ]]
+  options:
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    netbird-operator:
+      cluster:
+        name: {{ .Cluster.metadata.name }}
+      [[- if .NetBird.ManagementURL ]]
+      managementURL: [[ .NetBird.ManagementURL ]]
+      [[- end ]]
+    [[- if .NetBird.DNSZone ]]
+    router:
+      enabled: true
+      dnsZone: [[ .NetBird.DNSZone ]]
+    [[- end ]]
+---
+# Publishes Services through the NetBird reverse proxy, from ProxyService
+# resources. It uses the same API key, from the Secret the ClusterResourceSet
+# above puts in the netbird namespace.
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: netbird-proxy-operator
+spec:
+  clusterSelector:
+    matchExpressions:
+      - key: forge/slot
+        operator: Exists
+  repoURL: [[ .NetBird.ProxyOperator.ChartRepo ]]
+  chartName: [[ .NetBird.ProxyOperator.ChartName ]]
+  releaseName: netbird-proxy-operator
+  namespace: netbird
+  version: [[ .NetBird.ProxyOperator.ChartVersion ]]
+  options:
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    managementURL: [[ .NetBird.APIURL ]]
+    # Its proxy services are named k8s.<cluster>.<namespace>.<name>, which
+    # Forge deletes when it deletes the cluster.
+    clusterName: {{ .Cluster.metadata.name }}
+[[- end ]]

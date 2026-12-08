@@ -3,10 +3,14 @@ package kube
 import (
 	"context"
 	"fmt"
+	"github.com/kerwood/forge/internal/config"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -24,7 +28,7 @@ const (
 
 // ReadyAtAnnotation is set on a Cluster the first time it is Ready. Before
 // that, a cluster that isn't Available is still being created, not Degraded.
-const ReadyAtAnnotation = "capi-console/ready-at"
+const ReadyAtAnnotation = "forge/ready-at"
 
 type ClusterView struct {
 	Namespace string
@@ -45,11 +49,49 @@ type ClusterView struct {
 	WorkersReady        int64
 	WorkersDesired      int64
 
-	// CiliumStatus is the Helm release status, like "deployed", or empty before the install.
-	CiliumStatus string
-	CiliumReady  bool
+	// Scaling is true while the control plane or the workers are changing.
+	// CanScale is true when they may be scaled, and ScaleHint says why not.
+	Scaling   bool
+	CanScale  bool
+	ScaleHint string
+	// ControlPlaneChanging is true while control plane nodes are added,
+	// removed or not ready. CiliumRestartPending is true when the Cilium
+	// operator is to be restarted once that is done, see ciliumrestart.go.
+	ControlPlaneChanging bool
+	CiliumRestartPending bool
+	// UpgradingTo is the version an upgrade in progress goes to, see
+	// upgrade.go. UpgradeTargets are the versions it can be upgraded to.
+	UpgradingTo    string
+	UpgradeTargets []config.KubernetesVersion
+	// HA is true with 3 control plane nodes. MaxWorkers is the most workers
+	// with the current control plane, MaxWorkersHA with HA.
+	HA           bool
+	MaxWorkers   int
+	MaxWorkersHA int
+
+	// The add-ons the shared HelmChartProxies install, in addonNames order,
+	// and Cilium, which has its own tile.
+	Addons []Addon
+	Cilium Addon
+
+	// The whoami demo, and the domain the form suggests for the NetBird proxy.
+	Demo       DemoView
+	DemoDomain string
+
+	// Kubeconfig and Talosconfig are true once their Secrets exist, so the
+	// files can be downloaded. Only set on the cluster page.
+	Kubeconfig  bool
+	Talosconfig bool
+
+	// Timeline is how far the cluster got on its way up, and when.
+	Timeline []TimelineStep
 	// WasReady is true once the cluster has been Ready, see ReadyAtAnnotation.
 	WasReady bool
+
+	// WarningsSince is when the cluster first became Ready. Warnings only
+	// holds the events that last happened after it. Zero before that, when
+	// Warnings holds all of them.
+	WarningsSince time.Time
 
 	Machines []MachineView
 
@@ -58,6 +100,9 @@ type ClusterView struct {
 	BGPPeers []BGPPeerView
 	BGPState RemoteState
 	BGPError string
+
+	// Warnings are the Warning events in the workload cluster, newest first.
+	Warnings []EventView
 }
 
 // BGPEstablished returns how many sessions are established.
@@ -76,10 +121,26 @@ type MachineView struct {
 	Role     string
 	Phase    string
 	Ready    bool
+	Created  time.Time
 	Address  string
 	NodeName string
 	Version  string
 	Message  string
+
+	// From the node: the Talos version, like v1.14.7, the kernel and the
+	// containerd version.
+	Talos      string
+	Kernel     string
+	Containerd string
+
+	// Capacity is what the node offers to pods.
+	Capacity NodeCapacity
+
+	// From the ProxmoxMachine: the VM and its size.
+	VMID      int64
+	Cores     int64
+	MemoryMiB int64
+	DiskGB    int64
 
 	// BGP is the state of the node's BGP sessions, empty for nodes without
 	// BGP, like the control plane. BGPSince is when they were established,
@@ -119,7 +180,17 @@ func (k *Kube) Cluster(ctx context.Context, name string) (*ClusterView, error) {
 	if err != nil {
 		return nil, err
 	}
+	v.Kubeconfig = k.secretExists(ctx, name+"-kubeconfig")
+	v.Talosconfig = k.secretExists(ctx, name+"-talosconfig")
 	return &v, nil
+}
+
+// secretExists reports whether a Secret exists in the clusters namespace. It
+// reads only the metadata, not the data.
+func (k *Kube) secretExists(ctx context.Context, name string) bool {
+	m := &metav1.PartialObjectMetadata{}
+	m.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
+	return k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: name}, m) == nil
 }
 
 func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterView, error) {
@@ -143,12 +214,21 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 	if err := k.cache.List(ctx, machines, client.InNamespace(v.Namespace), sel); err != nil {
 		return v, err
 	}
+	pms := newList(ProxmoxMachineGVK)
+	if err := k.cache.List(ctx, pms, client.InNamespace(v.Namespace), sel); err != nil {
+		return v, err
+	}
+	proxmoxMachines := map[string]*unstructured.Unstructured{}
+	for i := range pms.Items {
+		proxmoxMachines[pms.Items[i].GetName()] = &pms.Items[i]
+	}
 	for i := range machines.Items {
 		m := &machines.Items[i]
 		mv := MachineView{
 			Name:     m.GetName(),
 			Role:     "worker",
 			Phase:    str(m, "status", "phase"),
+			Created:  m.GetCreationTimestamp().Time,
 			NodeName: str(m, "status", "nodeRef", "name"),
 			Version:  str(m, "spec", "version"),
 		}
@@ -159,6 +239,15 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 			}
 		}
 		mv.Ready, mv.Message = condition(m, "Ready")
+		mv.Talos = talosVersion(str(m, "status", "nodeInfo", "osImage"))
+		mv.Kernel = str(m, "status", "nodeInfo", "kernelVersion")
+		mv.Containerd = strings.TrimPrefix(str(m, "status", "nodeInfo", "containerRuntimeVersion"), "containerd://")
+		if pm, ok := proxmoxMachines[str(m, "spec", "infrastructureRef", "name")]; ok {
+			mv.VMID = num(pm, "spec", "virtualMachineID")
+			mv.Cores = num(pm, "spec", "numCores") * max(1, num(pm, "spec", "numSockets"))
+			mv.MemoryMiB = num(pm, "spec", "memoryMiB")
+			mv.DiskGB = num(pm, "spec", "disks", "bootVolume", "sizeGb")
+		}
 		addrs, _, _ := unstructured.NestedSlice(m.Object, "status", "addresses")
 		for _, a := range addrs {
 			if am, ok := a.(map[string]any); ok && am["type"] == "InternalIP" {
@@ -178,24 +267,82 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 	if err := k.cache.List(ctx, hrps, client.InNamespace(v.Namespace), sel); err != nil {
 		return v, err
 	}
+	var ciliumReadyAt time.Time
+	releases := map[string]*unstructured.Unstructured{}
 	for i := range hrps.Items {
 		h := &hrps.Items[i]
-		if str(h, "spec", "releaseName") == "cilium" {
-			v.CiliumStatus = str(h, "status", "status")
-			v.CiliumReady, _ = condition(h, "Ready")
+		releases[str(h, "spec", "releaseName")] = h
+	}
+	readAddon := func(name, release string) Addon {
+		a := Addon{Name: name}
+		if h := releases[release]; h != nil {
+			a = addon(name, h)
+			if info, ok := k.remotes.release(v.Name, a.Namespace, release, num(h, "status", "revision")); ok {
+				a.Chart, a.Version = info.Chart, info.Version
+			}
 		}
+		return a
+	}
+	v.Cilium = readAddon("Cilium", "cilium")
+	if h := releases["cilium"]; h != nil && v.Cilium.Ready {
+		ciliumReadyAt = conditionTime(h, "Ready")
+	}
+	for _, n := range addonNames {
+		v.Addons = append(v.Addons, readAddon(n.name, n.release))
 	}
 
-	v.BGPPeers, v.BGPState, v.BGPError = k.remotes.peers(v.Name)
-	if v.BGPState != RemoteUnavailable {
-		for i := range v.Machines {
-			setMachineBGP(&v.Machines[i], v.BGPPeers)
+	remote := k.remotes.data(v.Name)
+	v.BGPPeers, v.BGPState, v.BGPError, v.Warnings = remote.Peers, remote.State, remote.Error, remote.Warnings
+	v.Demo = remote.Demo
+	if d := k.config.NetBird.ProxyDomain; d != "" {
+		v.DemoDomain = "whoami-" + v.Name + "." + d
+	}
+	for i := range v.Machines {
+		m := &v.Machines[i]
+		m.Capacity = remote.Nodes[m.NodeName]
+		if v.BGPState != RemoteUnavailable {
+			setMachineBGP(m, v.BGPPeers)
 		}
+	}
+	readyAt, _ := time.Parse(time.RFC3339, c.GetAnnotations()[ReadyAtAnnotation])
+	v.Timeline = timeline(c, ciliumReadyAt, readyAt)
+	// Warnings from before the cluster first became Ready are the normal
+	// noise of it coming up, like pods waiting for a node or probes failing
+	// while Cilium starts. Until then, all are shown.
+	if !readyAt.IsZero() {
+		v.WarningsSince = readyAt
+		v.Warnings = warningsSince(v.Warnings, readyAt)
 	}
 	_, v.WasReady = c.GetAnnotations()[ReadyAtAnnotation]
 	available, msg := condition(c, "Available")
 	changing := isTrue(c, "ScalingUp") || isTrue(c, "ScalingDown") || isTrue(c, "RollingOut")
-	v.Status = clusterStatus(c.GetDeletionTimestamp() != nil, available, v.CiliumReady, v.WasReady, changing)
+	v.Scaling = scaling(
+		v.ControlPlaneDesired, num(c, "status", "controlPlane", "replicas"),
+		v.WorkersDesired, num(c, "status", "workers", "replicas"), v.Machines, time.Now(), changing)
+	// While scaling, the cluster is Updating: when nodes are added it isn't
+	// Available until they are, which isn't Degraded, and when nodes are
+	// removed it stays Available, which shouldn't look done.
+	upgrading := c.GetAnnotations()[UpgradeAnnotation] != ""
+	v.Status = clusterStatus(c.GetDeletionTimestamp() != nil, available, v.Cilium.Ready, v.WasReady, changing || v.Scaling || upgrading)
+	v.ControlPlaneChanging = controlPlaneChanging(v.ControlPlaneDesired, num(c, "status", "controlPlane", "replicas"), v.ControlPlaneReady, v.Machines)
+	_, v.CiliumRestartPending = c.GetAnnotations()[CiliumRestartAnnotation]
+	v.UpgradingTo = c.GetAnnotations()[UpgradeAnnotation]
+	v.UpgradeTargets = UpgradeTargets(k.config.Kubernetes.Versions, v.Version)
+	v.HA = v.ControlPlaneDesired >= HAControlPlaneReplicas
+	v.MaxWorkers = MaxWorkers(k.config, int(v.ControlPlaneDesired))
+	v.MaxWorkersHA = MaxWorkers(k.config, HAControlPlaneReplicas)
+	switch {
+	case v.Status == StatusDeleting:
+		v.ScaleHint = "The cluster is being deleted."
+	case v.UpgradingTo != "":
+		v.ScaleHint = "The cluster is being upgraded to " + v.UpgradingTo + "."
+	case v.Scaling:
+		v.ScaleHint = "The cluster is scaling. Try again when it is done."
+	case v.Status != StatusReady:
+		v.ScaleHint = "Available once the cluster is ready."
+	default:
+		v.CanScale = true
+	}
 	if v.Status == StatusDegraded {
 		v.Message = msg
 	}
@@ -236,16 +383,103 @@ func clusterStatus(deleting, available, ciliumReady, wasReady, changing bool) St
 	switch {
 	case deleting:
 		return StatusDeleting
+	case changing && wasReady:
+		// Scaling or rolling out, also while the cluster stays available,
+		// like when control plane nodes are removed.
+		return StatusUpdating
 	case available && ciliumReady:
 		return StatusReady
 	case !wasReady:
 		// Still being created, including the Cilium install.
 		return StatusProvisioning
-	case changing:
-		return StatusUpdating
 	default:
 		return StatusDegraded
 	}
+}
+
+// TimelineStep is one step of a cluster on its way up. At is zero until the
+// step is done.
+type TimelineStep struct {
+	Name string
+	At   time.Time
+}
+
+func (s TimelineStep) Done() bool { return !s.At.IsZero() }
+
+// timeline builds the steps from the Cluster's conditions, the Cilium
+// release and the first time the cluster was Ready. A condition's time is
+// its last transition, so a step that goes back to false is shown as not
+// done again.
+func timeline(c *unstructured.Unstructured, ciliumReadyAt, readyAt time.Time) []TimelineStep {
+	at := func(cond string) time.Time {
+		if !isTrue(c, cond) {
+			return time.Time{}
+		}
+		return conditionTime(c, cond)
+	}
+	if readyAt.IsZero() && isTrue(c, "Available") && !ciliumReadyAt.IsZero() {
+		// Ready, but not marked yet: the same time markReady will record.
+		readyAt = laterOf(conditionTime(c, "Available"), ciliumReadyAt)
+	}
+	return []TimelineStep{
+		{Name: "Created", At: c.GetCreationTimestamp().Time},
+		{Name: "Infrastructure", At: at("InfrastructureReady")},
+		{Name: "Control plane", At: at("ControlPlaneInitialized")},
+		{Name: "Cilium", At: ciliumReadyAt},
+		{Name: "Workers", At: at("WorkersAvailable")},
+		{Name: "Ready", At: readyAt},
+	}
+}
+
+// readyTime is when every step before Ready was done, the time a cluster
+// became Ready. Zero if a step isn't done.
+func readyTime(steps []TimelineStep) time.Time {
+	var t time.Time
+	for _, s := range steps {
+		if s.Name == "Ready" {
+			if s.Done() {
+				return s.At
+			}
+			continue
+		}
+		if !s.Done() {
+			return time.Time{}
+		}
+		t = laterOf(t, s.At)
+	}
+	return t
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// conditionTime returns when a condition last changed.
+func conditionTime(u *unstructured.Unstructured, condType string) time.Time {
+	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+	for _, c := range conds {
+		cm, ok := c.(map[string]any)
+		if !ok || cm["type"] != condType {
+			continue
+		}
+		s, _ := cm["lastTransitionTime"].(string)
+		t, _ := time.Parse(time.RFC3339, s)
+		return t
+	}
+	return time.Time{}
+}
+
+var talosRe = regexp.MustCompile(`Talos \((v[^)]+)\)`)
+
+// talosVersion reads the version from a node's OS image, like "Talos (v1.14.7)".
+func talosVersion(osImage string) string {
+	if m := talosRe.FindStringSubmatch(osImage); m != nil {
+		return m[1]
+	}
+	return osImage
 }
 
 func isTrue(u *unstructured.Unstructured, condType string) bool {
@@ -272,7 +506,64 @@ func str(u *unstructured.Unstructured, fields ...string) string {
 	return s
 }
 
+// num reads a number, whether it was decoded as int64 (from the API server)
+// or float64 (from plain JSON or YAML).
 func num(u *unstructured.Unstructured, fields ...string) int64 {
-	n, _, _ := unstructured.NestedInt64(u.Object, fields...)
-	return n
+	v, _, _ := unstructured.NestedFieldNoCopy(u.Object, fields...)
+	switch n := v.(type) {
+	case int64:
+		return n
+	case float64:
+		return int64(n)
+	}
+	return 0
+}
+
+// addonNames are the add-ons in the add-on table, by the release name of
+// their shared HelmChartProxy. Cilium isn't one: the cluster can't work
+// without it, so it has its own tile.
+var addonNames = []struct{ name, release string }{
+	{"Cert Manager", "cert-manager"},
+	{"NetBird", "netbird-operator"},
+	{"NetBird Proxy", "netbird-proxy-operator"},
+}
+
+// Addon is a Helm release a shared HelmChartProxy installs in a cluster.
+type Addon struct {
+	Name string
+	// Installed is true when the cluster has a release of the add-on.
+	Installed bool
+	// Chart and Version are the upstream chart and the version of the
+	// software, like cilium 1.20.5. Empty until read from the workload
+	// cluster, see ReleaseInfo.
+	Chart     string
+	Version   string
+	Namespace string
+	// Status is the Helm release status, like "deployed", or empty before the install.
+	Status string
+	Ready  bool
+}
+
+// addon reads an Addon from the cluster's HelmReleaseProxy.
+func addon(name string, h *unstructured.Unstructured) Addon {
+	a := Addon{
+		Name:      name,
+		Installed: true,
+		Namespace: str(h, "spec", "namespace"),
+		Status:    str(h, "status", "status"),
+	}
+	a.Ready, _ = condition(h, "Ready")
+	return a
+}
+
+// warningsSince returns the events that last happened after t. An event that
+// started earlier and still repeats is kept, since its time is the last one.
+func warningsSince(events []EventView, t time.Time) []EventView {
+	var out []EventView
+	for _, e := range events {
+		if e.Time.After(t) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
