@@ -1,0 +1,154 @@
+package views
+
+import (
+	"fmt"
+
+	"github.com/kerwood/forge/components/alertdialog"
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/icon"
+	"github.com/kerwood/forge/components/spinner"
+	"github.com/kerwood/forge/internal/kube"
+)
+
+const oidcDialogID = "oidc-dialog"
+
+// oidcHint says why the OIDC button is disabled, or "" when it isn't.
+func oidcHint(c *kube.ClusterView) string {
+	o := c.OIDC
+	switch {
+	case c.Status == kube.StatusDeleting:
+		return "The cluster is being deleted."
+	case !o.Enabled && o.Unavailable != "":
+		return o.Unavailable
+	case o.Busy():
+		if o.Enabled {
+			return "OIDC discovery is being installed."
+		}
+		return "OIDC discovery is being removed."
+	default:
+		return ""
+	}
+}
+
+// oidcShown reports whether the cluster's toolbar has the OIDC button: not
+// for clusters that can never have the add-on, unless they have it anyway.
+func oidcShown(c *kube.ClusterView) bool {
+	return c.OIDC.Unavailable == "" || c.OIDC.Enabled || c.OIDC.Addon.Installed
+}
+
+// OIDCAction turns the OIDC discovery add-on on or off.
+templ OIDCAction(name string, c *kube.ClusterView) {
+	if oidcShown(c) {
+		@toolbarButton(oidcHint(c), oidcHint(c) != "", oidcDialogTrigger(name), icon.KeyRound(iconStart())) {
+			if c.OIDC.Enabled {
+				Disable OIDC
+			} else {
+				Enable OIDC
+			}
+		}
+	}
+}
+
+func oidcDialogTrigger(name string) templ.Attributes {
+	attrs := alertdialog.TriggerFor(oidcDialogID)
+	attrs["hx-get"] = clusterURL(name) + "/oidc/form"
+	attrs["hx-target"] = "#oidc-dialog-body"
+	attrs["hx-swap"] = "innerHTML"
+	return attrs
+}
+
+// oidcLine is the add-on's state, below the Kubernetes API tile's lines:
+// installing or removing, or a link to the discovery document once it runs.
+// Nothing while it is off: the toolbar's button says so.
+templ oidcLine(c *kube.ClusterView) {
+	{{ o := c.OIDC }}
+	if o.Issuer != "" && (o.Enabled || o.Busy()) {
+		<p class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+			if o.Busy() {
+				@spinner.Spinner(spinner.Props{Class: "size-3"})
+				if o.Enabled {
+					OIDC starting
+				} else {
+					OIDC stopping
+				}
+			} else {
+				<a class="inline-flex items-center gap-0.5 text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground" href={ templ.SafeURL(o.DiscoveryURL()) } target="_blank" rel="noopener" title={ oidcTitle(o) }>
+					OIDC Endpoint
+					@icon.ArrowUpRight(icon.Props{Size: 12})
+				</a>
+			}
+		</p>
+	}
+}
+
+// oidcTitle is the hover text of the OIDC link: the issuer, and where it is
+// published.
+func oidcTitle(o kube.OIDCView) string {
+	if o.Public {
+		return o.Issuer + ", public through NetBird"
+	}
+	return o.Issuer + ", on your network"
+}
+
+// OIDCDialog confirms turning the add-on on or off. Its body is loaded when
+// it opens, so it matches the current state.
+templ OIDCDialog(name string, c *kube.ClusterView) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: oidcDialogID}) {
+		@alertdialog.Content() {
+			<div id="oidc-dialog-body" class="contents">
+				@OIDCDialogBody(name, c)
+			</div>
+		}
+	}
+}
+
+templ OIDCDialogBody(name string, c *kube.ClusterView) {
+	{{ o := c.OIDC }}
+	@alertdialog.Header() {
+		@alertdialog.Title() {
+			if o.Enabled {
+				Disable OIDC discovery?
+			} else {
+				Enable OIDC discovery?
+			}
+		}
+		@alertdialog.Description() {
+			if o.Enabled {
+				This stops publishing the signing keys of { name }'s service account tokens.
+				Cloud providers that trust its tokens with workload identity federation will
+				stop accepting new ones once they no longer have the keys cached.
+			} else if o.Public {
+				Publishes the signing keys of { name }'s service account tokens, so cloud
+				providers can trust them with workload identity federation. It is public,
+				through NetBird without login. Takes a minute or two.
+			} else {
+				Publishes the signing keys of { name }'s service account tokens, for workload
+				identity federation. Only on your network, since Forge has no NetBird proxy
+				domain over the zone. Takes a minute or two.
+			}
+		}
+		if !o.Enabled && o.Issuer != "" {
+			@alertdialog.Description() {
+				The issuer is <span class="font-mono text-foreground">{ o.Issuer }</span>.
+			}
+		}
+	}
+	<form id="oidc-form" hx-post={ clusterURL(name) + "/oidc" } hx-target="#oidc-error" hx-disabled-elt="#oidc-submit">
+		<input type="hidden" name="enable" value={ fmt.Sprint(!o.Enabled) }/>
+		<div id="oidc-error"></div>
+	</form>
+	@alertdialog.Footer() {
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(oidcDialogID)}) {
+			Cancel
+		}
+		if o.Enabled {
+			@button.Button(button.Props{ID: "oidc-submit", Type: button.TypeSubmit, Form: "oidc-form", Variant: button.VariantDestructive}) {
+				Disable OIDC
+			}
+		} else {
+			@button.Button(button.Props{ID: "oidc-submit", Type: button.TypeSubmit, Form: "oidc-form"}) {
+				Enable OIDC
+			}
+		}
+	}
+}

@@ -3,6 +3,7 @@ package views
 import (
 	"github.com/kerwood/forge/components/alertdialog"
 	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/icon"
 	"github.com/kerwood/forge/internal/kube"
 )
 
@@ -22,17 +23,9 @@ func upgradeHint(c *kube.ClusterView) string {
 
 // UpgradeAction opens the upgrade dialog.
 templ UpgradeAction(name string, c *kube.ClusterView) {
-	<div class="-my-1 shrink-0" title={ upgradeHint(c) }>
-		@button.Button(button.Props{
-			Variant:    button.VariantOutline,
-			Size:       button.SizeXs,
-			Class:      actionClass,
-			Disabled:   upgradeHint(c) != "",
-			Attributes: upgradeDialogTrigger(name),
-		}) {
-			Upgrade
-		}
-	</div>
+	@toolbarButton(upgradeHint(c), upgradeHint(c) != "", upgradeDialogTrigger(name), icon.CircleArrowUp(iconStart())) {
+		Upgrade
+	}
 }
 
 // apiSubs is the version below the API address, and the target during an upgrade.

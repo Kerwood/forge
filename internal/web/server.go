@@ -22,6 +22,7 @@ import (
 	"github.com/kerwood/forge/internal/config"
 	"github.com/kerwood/forge/internal/kube"
 	"github.com/kerwood/forge/internal/web/views"
+	"sigs.k8s.io/yaml"
 )
 
 //go:embed static
@@ -48,6 +49,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") })
 
 	mux.HandleFunc("GET /{$}", s.listClusters)
+	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("GET /clusters/new", s.newCluster)
 	mux.HandleFunc("GET /clusters/new/workers", s.workersField)
 	mux.HandleFunc("GET /clusters/new/version-warning", s.versionWarning)
@@ -58,6 +60,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /clusters/{name}/scale", s.scaleWorkers)
 	mux.HandleFunc("GET /clusters/{name}/upgrade/form", s.upgradeForm)
 	mux.HandleFunc("POST /clusters/{name}/upgrade", s.upgrade)
+	mux.HandleFunc("GET /clusters/{name}/hubble/form", s.hubbleForm)
+	mux.HandleFunc("POST /clusters/{name}/hubble", s.setHubble)
+	mux.HandleFunc("GET /clusters/{name}/oidc/form", s.oidcForm)
+	mux.HandleFunc("POST /clusters/{name}/oidc", s.setOIDC)
 	mux.HandleFunc("GET /clusters/{name}/ha/form", s.haForm)
 	mux.HandleFunc("POST /clusters/{name}/ha", s.setHA)
 	mux.HandleFunc("GET /clusters/{name}/demo/form", s.demoForm)
@@ -94,6 +100,21 @@ func (s *Server) showCluster(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}
 	s.render(w, r, views.ClusterPage(name, c))
+}
+
+func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
+	// Secrets have no YAML name, so they aren't in it.
+	text, err := yaml.Marshal(s.config)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	slots, err := kube.AllSlots(s.config)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, views.SettingsPage(views.SettingsData{Config: s.config, YAML: string(text), Slots: len(slots)}))
 }
 
 func (s *Server) newCluster(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +226,7 @@ func (s *Server) scaleForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // scaleWorkers sets the number of workers. A refusal is shown in the dialog;
-// on success the page is reloaded, which closes it.
+// on success the dialog is closed.
 func (s *Server) scaleWorkers(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	n, err := strconv.Atoi(strings.TrimSpace(r.FormValue("workers")))
@@ -222,7 +243,72 @@ func (s *Server) scaleWorkers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("scaling workers", "cluster", name, "workers", n)
-	w.Header().Set("HX-Refresh", "true")
+	s.closeDialog(w, views.ScaleDialogID)
+}
+
+// hubbleForm is the body of the Hubble dialog, from the cluster's current state.
+func (s *Server) hubbleForm(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, err := s.kube.Cluster(r.Context(), name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if c == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, views.HubbleDialogBody(name, c))
+}
+
+// setHubble turns Hubble's relay and UI on or off. A refusal is shown in the
+// dialog; on success the dialog is closed.
+func (s *Server) setHubble(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	on := r.FormValue("enable") == "true"
+	if err := s.kube.SetHubble(r.Context(), name, on); err != nil {
+		var refused *kube.ScaleError
+		if !errors.As(err, &refused) {
+			s.log.Error(err, "setting Hubble", "cluster", name)
+		}
+		s.render(w, r, views.ScaleError(err.Error()))
+		return
+	}
+	s.log.Info("setting Hubble", "cluster", name, "on", on)
+	s.closeDialog(w, views.HubbleDialogID)
+}
+
+// oidcForm is the body of the OIDC discovery dialog, from the cluster's
+// current state.
+func (s *Server) oidcForm(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, err := s.kube.Cluster(r.Context(), name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if c == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, views.OIDCDialogBody(name, c))
+}
+
+// setOIDC turns the OIDC discovery add-on on or off. A refusal is shown in
+// the dialog; on success the dialog is closed.
+func (s *Server) setOIDC(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	on := r.FormValue("enable") == "true"
+	if err := s.kube.SetOIDCDiscovery(r.Context(), name, on); err != nil {
+		var refused *kube.ScaleError
+		if !errors.As(err, &refused) {
+			s.log.Error(err, "setting OIDC discovery", "cluster", name)
+		}
+		s.render(w, r, views.ScaleError(err.Error()))
+		return
+	}
+	s.log.Info("setting OIDC discovery", "cluster", name, "on", on)
+	s.closeDialog(w, views.OIDCDialogID)
 }
 
 // upgradeForm is the body of the upgrade dialog, from the cluster's current
@@ -242,7 +328,7 @@ func (s *Server) upgradeForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // upgrade starts upgrading a cluster. A refusal is shown in the dialog; on
-// success the page is reloaded, which closes it.
+// success the dialog is closed.
 func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	target := r.FormValue("version")
@@ -255,7 +341,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("upgrading", "cluster", name, "version", target)
-	w.Header().Set("HX-Refresh", "true")
+	s.closeDialog(w, views.UpgradeDialogID)
 }
 
 // haForm is the body of the HA dialog, from the cluster's current state. It
@@ -275,7 +361,7 @@ func (s *Server) haForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // setHA turns control plane HA on or off. A refusal is shown in the dialog;
-// on success the page is reloaded, which closes it.
+// on success the dialog is closed.
 func (s *Server) setHA(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	ha := r.FormValue("enable") == "true"
@@ -288,7 +374,7 @@ func (s *Server) setHA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("setting control plane HA", "cluster", name, "ha", ha)
-	w.Header().Set("HX-Refresh", "true")
+	s.closeDialog(w, views.HADialogID)
 }
 
 // demoForm is the body of the demo dialog, from the demo's current state. It
@@ -308,7 +394,7 @@ func (s *Server) demoForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // deployDemo deploys or changes the whoami demo. An error is shown in the
-// dialog; on success the page is reloaded, which closes it.
+// dialog; on success the dialog is closed.
 func (s *Server) deployDemo(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := r.ParseForm(); err != nil {
@@ -331,11 +417,11 @@ func (s *Server) deployDemo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("deployed the demo", "cluster", name, "gateway", o.Gateway, "default-gateway", o.DefaultGateway, "netbird", o.NetBird, "domain", o.Domain)
-	w.Header().Set("HX-Refresh", "true")
+	s.closeDialog(w, views.DemoDialogID)
 }
 
 // removeDemo removes the whoami demo. An error is shown in the dialog; on
-// success the page is reloaded, which closes it.
+// success the dialog is closed.
 func (s *Server) removeDemo(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := s.kube.RemoveDemo(r.Context(), name); err != nil {
@@ -344,7 +430,7 @@ func (s *Server) removeDemo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("removed the demo", "cluster", name)
-	w.Header().Set("HX-Refresh", "true")
+	s.closeDialog(w, views.DemoRemoveDialogID)
 }
 
 // download serves a key of the <cluster>-<suffix> Secret as a file.
@@ -484,7 +570,8 @@ func writeEvent(ctx context.Context, w http.ResponseWriter, f http.Flusher, even
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, c templ.Component) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := c.Render(r.Context(), w); err != nil {
+	ctx := views.WithSite(r.Context(), views.Site{Footer: s.config.UI.Footer})
+	if err := c.Render(ctx, w); err != nil {
 		s.log.Error(err, "rendering")
 	}
 }
@@ -492,4 +579,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, c templ.Componen
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	s.log.Error(err, "request failed")
 	http.Error(w, err.Error(), http.StatusInternalServerError)
+}
+
+// closeDialog closes a dialog after its form did its work. The page updates
+// by itself from the cluster's changes, so it isn't reloaded, which would
+// blink. See static/console.js.
+func (s *Server) closeDialog(w http.ResponseWriter, id string) {
+	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"forge:close-dialog":%q}`, id))
 }

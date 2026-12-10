@@ -6,6 +6,7 @@ import (
 
 	"github.com/kerwood/forge/components/alertdialog"
 	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/icon"
 	"github.com/kerwood/forge/components/input"
 	"github.com/kerwood/forge/components/label"
 	"github.com/kerwood/forge/internal/kube"
@@ -13,39 +14,20 @@ import (
 
 const scaleDialogID = "scale-dialog"
 
-// scaleAction wraps a scale button, and shows why it is disabled. The hint is
-// on the wrapper, since a disabled button gets no mouse events.
-templ scaleAction(c *kube.ClusterView) {
-	// -my-1 keeps the row as high as the text next to it, so the tiles line up.
-	<div class="-my-1 shrink-0" title={ c.ScaleHint }>
-		{ children... }
-	</div>
-}
-
-// actionClass tints the scale buttons purple, so they are easy to see, also
-// when disabled and faded.
-const actionClass = "border-primary/40 bg-primary/15 text-purple-200 hover:bg-primary/30 hover:text-purple-100 " +
-	"dark:border-primary/40 dark:bg-primary/15 dark:hover:bg-primary/30"
-
-	// WorkersAction opens the scale dialog.
-
+// WorkersAction opens the scale dialog.
 templ WorkersAction(name string, c *kube.ClusterView) {
-	@scaleAction(c) {
-		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeXs, Class: actionClass, Disabled: !c.CanScale, Attributes: scaleDialogTrigger(name)}) {
-			Scale
-		}
+	@toolbarButton(c.ScaleHint, !c.CanScale, scaleDialogTrigger(name), icon.ArrowUpDown(iconStart())) {
+		Scale workers
 	}
 }
 
 // HAAction opens the dialog that turns control plane HA on or off.
 templ HAAction(name string, c *kube.ClusterView) {
-	@scaleAction(c) {
-		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeXs, Class: actionClass, Disabled: !c.CanScale, Attributes: haDialogTrigger(name)}) {
-			if c.HA {
-				Disable HA
-			} else {
-				Enable HA
-			}
+	@toolbarButton(c.ScaleHint, !c.CanScale, haDialogTrigger(name), icon.ShieldCheck(iconStart())) {
+		if c.HA {
+			Disable HA
+		} else {
+			Enable HA
 		}
 	}
 }

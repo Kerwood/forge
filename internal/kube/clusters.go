@@ -40,8 +40,18 @@ type ClusterView struct {
 	// gateway.go. The hostname is empty without a DNS zone.
 	GatewayIP       string
 	GatewayHostname string
-	Phase           string
-	Status          Status
+	// GatewayTLS is true when the default Gateway serves HTTPS, and
+	// GatewayCert is its certificate, nil until cert-manager has one.
+	GatewayTLS  bool
+	GatewayCert *CertView
+	// Hubble's relay and UI, and the UI's hostname on the default Gateway,
+	// empty without a DNS zone.
+	Hubble     HubbleView
+	HubbleHost string
+	// OIDC is the OIDC discovery add-on, see issuer.go.
+	OIDC OIDCView
+	Phase      string
+	Status     Status
 	// Message explains a status that isn't Ready.
 	Message  string
 	Endpoint string
@@ -295,9 +305,20 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 	if h := releases["cilium"]; h != nil && v.Cilium.Ready {
 		ciliumReadyAt = conditionTime(h, "Ready")
 	}
+	v.OIDC = OIDCView{
+		Issuer:      c.GetAnnotations()[IssuerAnnotation],
+		Enabled:     c.GetLabels()[OIDCDiscoveryLabel] == "true",
+		Public:      k.config.OIDCDiscoveryPublic(),
+		Unavailable: k.oidcUnavailable(v.Name, c.GetAnnotations()),
+		Addon:       readAddon("OIDC Discovery", oidcDiscoveryRelease),
+	}
 	for _, n := range addonNames {
-		// NetBird's operator is only listed when it is turned on.
+		// NetBird's operator is only listed when it is turned on, and OIDC
+		// discovery when the cluster has it.
 		if n.release == "netbird-operator" && !k.config.NetBirdOperator() {
+			continue
+		}
+		if n.release == oidcDiscoveryRelease && !v.OIDC.Enabled && !v.OIDC.Addon.Installed {
 			continue
 		}
 		a := readAddon(n.name, n.release)
@@ -308,6 +329,15 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 	remote := k.remotes.data(v.Name)
 	v.BGPPeers, v.BGPState, v.BGPError, v.Warnings = remote.Peers, remote.State, remote.Error, remote.Warnings
 	v.Demo = remote.Demo
+	v.GatewayCert = remote.GatewayCert
+	v.Hubble = HubbleView{
+		Enabled: c.GetAnnotations()[HubbleAnnotation] == "true",
+		Running: remote.HubbleRunning,
+		Ready:   remote.HubbleReady,
+	}
+	if z := k.config.DNS.Zone; z != "" && v.GatewayIP != "" {
+		v.HubbleHost = HubbleHost(v.Name, z)
+	}
 	v.Demo.DefaultGatewayTLS = k.config.GatewayTLS()
 	if z := k.config.DNS.Zone; z != "" {
 		v.DemoHost = DemoHost(v.Name, z)
@@ -348,6 +378,7 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 	v.UpgradeTargets = UpgradeTargets(k.config.Kubernetes.Versions, v.Version)
 	if v.GatewayIP != "" {
 		v.GatewayHostname = GatewayHostname(v.Name, k.config.DNS.Zone)
+		v.GatewayTLS = k.config.GatewayTLS()
 	}
 	v.HA = v.ControlPlaneDesired >= HAControlPlaneReplicas
 	v.MaxWorkers = MaxWorkers(k.config, int(v.ControlPlaneDesired))
@@ -552,6 +583,8 @@ var addonNames = []struct{ name, release, description string }{
 		"Publishes Services through the NetBird reverse proxy, from ProxyService resources."},
 	{"Default Gateway", "gateway",
 		"A shared Gateway on the first IP of the LoadBalancer pool, for *.<cluster>.<zone>. Apps attach with an HTTPRoute."},
+	{"OIDC Discovery", oidcDiscoveryRelease,
+		"Publishes the service account issuer's keys at https://oidc.<cluster>.<zone>, for workload identity federation."},
 }
 
 // Addon is a Helm release a shared HelmChartProxy installs in a cluster.

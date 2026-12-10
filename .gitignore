@@ -5,3 +5,5 @@
 /.env
 # kubectl cache, when KUBECONFIG points here.
 /.kube/
+# The settings for "just run" and "just dev", see config.example.yaml.
+/config.yaml

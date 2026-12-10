@@ -75,3 +75,12 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("DOMContentLoaded", syncExpanded);
 document.addEventListener("htmx:afterSettle", syncExpanded);
+
+// The server closes a dialog after its form did its work, with an HX-Trigger
+// of forge:close-dialog and the dialog's ID: like its Cancel button does.
+document.body.addEventListener("forge:close-dialog", (e) => {
+  const id = e.detail && e.detail.value;
+  if (!id) return;
+  const close = document.querySelector(`[data-templ-dialog-close="${CSS.escape(id)}"]`);
+  if (close) close.click();
+});

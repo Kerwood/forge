@@ -1,0 +1,28 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: oidc-discovery
+spec:
+  clusterSelector:
+    matchLabels:
+      forge/oidc-discovery: "true"
+  repoURL: https://kerwood.github.io/helm-charts
+  chartName: capi-oidc-discovery
+  releaseName: oidc-discovery
+  namespace: oidc-discovery
+  version: 1.0.0
+  options:
+    atomic: true
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    hostname: oidc.{{ .Cluster.metadata.name }}.k8s.tunnelr.net
+    k8s-jwks-proxy:
+      httpRoute:
+        enabled: true
+        gatewayName: default
+        gatewayNamespace: gateway
+        hostnames:
+          - oidc.{{ .Cluster.metadata.name }}.k8s.tunnelr.net

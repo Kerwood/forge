@@ -104,6 +104,9 @@ templ NewClusterForm(f FormData) {
 						@textField(f, "workerMemoryGB", "Worker memory (GB)", "number", "", 1, f.Config.Workers.MaxMemoryMiB/1024)
 						@textField(f, "workerDiskGB", "Worker disk (GB)", "number", "", f.Config.Workers.Default.DiskGB, f.Config.Workers.MaxDiskGB)
 					</div>
+					if f.Config.DNS.Zone != "" {
+						@demoCheckbox("oidcDiscovery", "OIDC discovery", oidcFormHelp(f), f.Values["oidcDiscovery"] != "", true, "")
+					}
 				}
 			}
 			@card.Footer(card.FooterProps{Class: "flex items-center justify-between gap-4 border-t"}) {
@@ -178,4 +181,14 @@ templ VersionWarning(warning string) {
 			<p class={ "mt-2 rounded-md border px-3 py-2 text-xs " + tone("warn") }>{ warning }</p>
 		}
 	</div>
+}
+
+// oidcFormHelp explains the OIDC discovery checkbox.
+func oidcFormHelp(f FormData) string {
+	where := "on your network"
+	if f.Config.OIDCDiscoveryPublic() {
+		where = "publicly, through NetBird without login"
+	}
+	return "Publishes the service account issuer https://oidc.<name>." + f.Config.DNS.Zone +
+		" " + where + ", for workload identity federation. Can be turned on and off later."
 }

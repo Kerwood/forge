@@ -10,8 +10,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
-
-	"github.com/kerwood/forge/internal/config"
 )
 
 func homelab1Form(field string) string {
@@ -30,7 +28,7 @@ func homelab1Form(field string) string {
 // default config, and compares it with the hand-written files in testdata,
 // which are known to work. Strategic patches are compared without comments.
 func TestRenderMatchesHomelab1(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig(t)
 	p, errs := ParseForm(cfg, homelab1Form)
 	if len(errs) > 0 {
 		t.Fatalf("form errors: %v", errs)
@@ -47,7 +45,7 @@ func TestRenderMatchesHomelab1(t *testing.T) {
 }
 
 func TestRenderAddons(t *testing.T) {
-	objs, err := RenderAddons(config.Default())
+	objs, err := RenderAddons(testConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +55,7 @@ func TestRenderAddons(t *testing.T) {
 // With a Cloudflare token, the Gateway serves HTTPS, and the token is copied
 // into every cluster.
 func TestRenderAddonsGatewayTLS(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig(t)
 	cfg.Gateway.CloudflareAPIToken = `cf_token"with: yaml`
 	objs, err := RenderAddons(cfg)
 	if err != nil {
@@ -87,7 +85,7 @@ func TestRenderAddonsGatewayTLS(t *testing.T) {
 // NetBird's own operator is off by default: only the proxy operator and the
 // key it reads are installed.
 func TestRenderAddonsNetBirdWithoutOperator(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig(t)
 	cfg.NetBird.APIKey = "nbp_key"
 	objs, err := RenderAddons(cfg)
 	if err != nil {
@@ -108,7 +106,7 @@ func TestRenderAddonsNetBirdWithoutOperator(t *testing.T) {
 }
 
 func TestRenderAddonsNetBird(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig(t)
 	cfg.NetBird.APIKey = `nbp_key"with: yaml`
 	cfg.NetBird.Operator.Enabled = true
 	cfg.NetBird.DNSZone = "k8s.example.internal"
@@ -229,7 +227,7 @@ func TestParseFormErrors(t *testing.T) {
 				}
 				return homelab1Form(f)
 			}
-			_, errs := ParseForm(config.Default(), get)
+			_, errs := ParseForm(testConfig(t), get)
 			if errs[tc.wantErr] == "" {
 				t.Errorf("want an error on %s, got %v", tc.wantErr, errs)
 			}
@@ -238,7 +236,7 @@ func TestParseFormErrors(t *testing.T) {
 }
 
 func TestSlots(t *testing.T) {
-	slots, err := AllSlots(config.Default())
+	slots, err := AllSlots(testConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}

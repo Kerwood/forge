@@ -1,13 +1,23 @@
 // Package config holds the site settings that are the same for every cluster
 // the console creates, such as the Proxmox template, the node network and the
 // BGP peers. Settings that differ per cluster come from the create form.
+//
+// The settings are read from a YAML file, see config.example.yaml. The
+// built-in defaults hold only what fits any site, like chart versions and
+// machine sizes. What describes the site, like the network, the Proxmox
+// template and the domain, has to be in the file. Secrets are only read from
+// the environment, so the file can live in a ConfigMap or a Helm chart's
+// values.
 package config
 
 import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -18,19 +28,36 @@ import (
 )
 
 type Config struct {
+	// The main domain. The DNS zone defaults to k8s.<domain>, and the NetBird
+	// proxy domain to <domain>. Optional: without a domain or a DNS zone, the
+	// Gateways get no hostname and no certificate.
+	Domain string `json:"domain"`
+	UI     UI     `json:"ui"`
 	// The namespace in the management cluster that holds every cluster.
-	Namespace    string       `json:"namespace"`
-	Proxmox      Proxmox      `json:"proxmox"`
-	Network      Network      `json:"network"`
-	Talos        Talos        `json:"talos"`
-	Kubernetes   Kubernetes   `json:"kubernetes"`
-	Cilium       Cilium       `json:"cilium"`
-	CertManager  CertManager  `json:"certManager"`
-	NetBird      NetBird      `json:"netbird"`
-	DNS          DNS          `json:"dns"`
-	Gateway      Gateway      `json:"gateway"`
-	ControlPlane MachineSize  `json:"controlPlane"`
-	Workers      WorkerLimits `json:"workers"`
+	Namespace   string      `json:"namespace"`
+	Proxmox     Proxmox     `json:"proxmox"`
+	Network     Network     `json:"network"`
+	Talos       Talos       `json:"talos"`
+	Kubernetes  Kubernetes  `json:"kubernetes"`
+	Cilium      Cilium      `json:"cilium"`
+	CertManager CertManager `json:"certManager"`
+	NetBird     NetBird     `json:"netbird"`
+	DNS         DNS         `json:"dns"`
+	Gateway     Gateway     `json:"gateway"`
+	// OIDCDiscovery is the capi-oidc-discovery chart, an optional add-on per
+	// cluster that publishes its service account issuer, for workload
+	// identity federation. It needs a DNS zone, which the issuer is under.
+	OIDCDiscovery Chart        `json:"oidcDiscovery"`
+	ControlPlane  MachineSize  `json:"controlPlane"`
+	Workers       WorkerLimits `json:"workers"`
+
+	// Path is the file the settings were read from.
+	Path string `json:"-"`
+}
+
+type UI struct {
+	// Footer is the text at the bottom of every page. Empty hides the footer.
+	Footer string `json:"footer"`
 }
 
 type Proxmox struct {
@@ -252,6 +279,15 @@ func (c Config) GatewayTLS() bool {
 	return c.DNS.Zone != "" && c.Gateway.CloudflareAPIToken != ""
 }
 
+// OIDCDiscoveryPublic reports whether the OIDC discovery add-on also
+// publishes the issuer through the NetBird reverse proxy: that needs the
+// NetBird add-ons, and a proxy domain the issuer's hostnames are under.
+func (c Config) OIDCDiscoveryPublic() bool {
+	d := c.NetBird.ProxyDomain
+	return c.NetBird.APIKey != "" && d != "" && c.DNS.Zone != "" &&
+		(c.DNS.Zone == d || strings.HasSuffix(c.DNS.Zone, "."+d))
+}
+
 type NetBirdOperator struct {
 	Enabled bool `json:"enabled"`
 }
@@ -294,32 +330,26 @@ type WorkerLimits struct {
 	MaxDiskGB    int         `json:"maxDiskGB"`
 }
 
-// Default returns the settings of the homelab-1 setup.
+// Default returns the built-in settings, which fit any site. The settings
+// that describe the site are empty, and the config file has to set them, see
+// validate.
 func Default() Config {
 	return Config{
 		Namespace: "clusters",
 		Proxmox: Proxmox{
-			AllowedNodes:     []string{"proxmox"},
-			SourceNode:       "proxmox",
-			TemplateID:       120,
 			Storage:          "local-zfs",
 			Format:           "raw",
 			Bridge:           "vmbr0",
-			VLAN:             30,
 			MemoryAdjustment: 85,
 		},
 		Network: Network{
-			Prefix:           24,
-			Gateway:          "10.5.30.1",
-			DNSServers:       []string{"10.5.10.53"},
-			Link:             "eth0",
-			LoadBalancerBase: "10.0.100.0",
+			Prefix: 24,
+			Link:   "eth0",
 		},
 		Talos: Talos{
-			Version:        "v1.14.7",
-			InstallerImage: "factory.talos.dev/nocloud-installer/ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515",
-			InstallDisk:    "/dev/sda",
-			CCMManifest:    "https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml",
+			Version:     "v1.14.7",
+			InstallDisk: "/dev/sda",
+			CCMManifest: "https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml",
 		},
 		Kubernetes: Kubernetes{
 			Versions: []KubernetesVersion{
@@ -335,9 +365,7 @@ func Default() Config {
 		Cilium: Cilium{
 			ChartRepo:    "https://kerwood.github.io/helm-charts",
 			ChartName:    "capi-cilium",
-			ChartVersion: "1.0.4",
-			LocalASN:     64513,
-			Peers:        []Peer{{Name: "router", Address: "10.5.30.1", ASN: 64512}},
+			ChartVersion: "1.0.5",
 			Timers:       Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
 		},
 		CertManager: CertManager{
@@ -346,24 +374,27 @@ func Default() Config {
 			ChartVersion: "v1.21.3",
 		},
 		NetBird: NetBird{
-			ChartRepo:     "https://kerwood.github.io/helm-charts",
-			ChartName:     "capi-netbird",
-			ChartVersion:  "1.0.1",
-			ManagementURL: "https://netbird.kerwood.dk",
+			ChartRepo:    "https://kerwood.github.io/helm-charts",
+			ChartName:    "capi-netbird",
+			ChartVersion: "1.0.1",
 			ProxyOperator: Chart{
 				ChartRepo:    "https://kerwood.github.io/helm-charts",
 				ChartName:    "netbird-proxy-operator",
 				ChartVersion: "0.1.2",
 			},
-			ProxyDomain: "tunnelr.net",
 		},
 		// Not 5353, which is mDNS, open on most desktops.
-		DNS: DNS{Zone: "k8s.tunnelr.net", Listen: ":8053"},
+		DNS: DNS{Listen: ":8053"},
 		Gateway: Gateway{
 			ChartRepo:    "https://kerwood.github.io/helm-charts",
 			ChartName:    "capi-gateway",
 			ChartVersion: "1.0.2",
 			ACMEServer:   "https://acme-v02.api.letsencrypt.org/directory",
+		},
+		OIDCDiscovery: Chart{
+			ChartRepo:    "https://kerwood.github.io/helm-charts",
+			ChartName:    "capi-oidc-discovery",
+			ChartVersion: "1.0.0",
 		},
 		// 4 GB, the size Talos recommends. With 2 GB the node runs out of memory
 		// while a new cluster comes up, since everything is scheduled on it until
@@ -380,25 +411,142 @@ func Default() Config {
 }
 
 // Load reads the config file on top of the defaults, and the secrets from
-// the environment. An empty path uses only the defaults.
+// the environment.
 func Load(path string) (Config, error) {
 	cfg := Default()
 	cfg.NetBird.APIKey = os.Getenv("NETBIRD_API_KEY")
 	cfg.Gateway.CloudflareAPIToken = os.Getenv("CLOUDFLARE_API_TOKEN")
-	if path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return cfg, fmt.Errorf("reading config: %w", err)
-		}
-		if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
-			return cfg, fmt.Errorf("parsing config %s: %w", path, err)
-		}
+	if path == "" {
+		return cfg, errors.New("config: no config file, start Forge with -config <file>, see config.example.yaml")
 	}
-	if len(cfg.Kubernetes.Versions) == 0 {
-		return cfg, fmt.Errorf("config: kubernetes.versions must have at least one version")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return cfg, fmt.Errorf("reading config: %w", err)
 	}
-	if err := checkKubernetesVersions(cfg.Talos.Version, cfg.Kubernetes.Versions); err != nil {
-		return cfg, fmt.Errorf("config: %w", err)
+	if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
+		return cfg, fmt.Errorf("parsing config %s: %w", path, err)
+	}
+	cfg.Path = path
+	cfg.derive()
+	if errs := cfg.validate(); len(errs) > 0 {
+		msg := fmt.Sprintf("config %s has %d problem(s):", path, len(errs))
+		for _, e := range errs {
+			msg += "\n  - " + e.Error()
+		}
+		return cfg, errors.New(msg)
 	}
 	return cfg, nil
+}
+
+// derive fills in the settings that follow from others, unless they are set.
+func (c *Config) derive() {
+	c.Domain = strings.TrimSuffix(strings.ToLower(c.Domain), ".")
+	if c.Domain != "" {
+		if c.DNS.Zone == "" {
+			c.DNS.Zone = "k8s." + c.Domain
+		}
+		if c.NetBird.ProxyDomain == "" {
+			c.NetBird.ProxyDomain = c.Domain
+		}
+	}
+	c.DNS.Zone = strings.TrimSuffix(strings.ToLower(c.DNS.Zone), ".")
+}
+
+var dnsNameRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+
+// validate returns every problem with the settings, so they can be fixed in
+// one go.
+func (c Config) validate() []error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	required := func(field, value string) {
+		if strings.TrimSpace(value) == "" {
+			add("%s is required", field)
+		}
+	}
+	ipv4 := func(field, value string) {
+		if value == "" {
+			add("%s is required", field)
+		} else if a, err := netip.ParseAddr(value); err != nil || !a.Is4() {
+			add("%s: %q is not an IPv4 address", field, value)
+		}
+	}
+	dnsName := func(field, value string) {
+		if value != "" && !dnsNameRe.MatchString(value) {
+			add("%s: %q is not a domain name", field, value)
+		}
+	}
+	httpURL := func(field, value string) {
+		if value == "" {
+			return
+		}
+		if u, err := url.Parse(value); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			add("%s: %q is not an http(s) URL", field, value)
+		}
+	}
+
+	required("namespace", c.Namespace)
+	dnsName("domain", c.Domain)
+	dnsName("dns.zone", c.DNS.Zone)
+	dnsName("netbird.proxyDomain", c.NetBird.ProxyDomain)
+
+	if len(c.Proxmox.AllowedNodes) == 0 {
+		add("proxmox.allowedNodes needs at least one node")
+	}
+	required("proxmox.sourceNode", c.Proxmox.SourceNode)
+	if c.Proxmox.TemplateID <= 0 {
+		add("proxmox.templateID is required")
+	}
+	required("proxmox.storage", c.Proxmox.Storage)
+	required("proxmox.bridge", c.Proxmox.Bridge)
+	if c.Proxmox.VLAN < 0 || c.Proxmox.VLAN > 4094 {
+		add("proxmox.vlan must be between 0 (untagged) and 4094")
+	}
+
+	if c.Network.Prefix < 16 || c.Network.Prefix > 27 {
+		add("network.prefix must be between 16 and 27, to hold more than one /28 slot")
+	}
+	ipv4("network.gateway", c.Network.Gateway)
+	if len(c.Network.DNSServers) == 0 {
+		add("network.dnsServers needs at least one server")
+	}
+	for i, d := range c.Network.DNSServers {
+		ipv4(fmt.Sprintf("network.dnsServers[%d]", i), d)
+	}
+	required("network.link", c.Network.Link)
+	ipv4("network.loadBalancerBase", c.Network.LoadBalancerBase)
+
+	required("talos.installerImage", c.Talos.InstallerImage)
+	required("talos.installDisk", c.Talos.InstallDisk)
+	httpURL("talos.ccmManifest", c.Talos.CCMManifest)
+
+	if len(c.Kubernetes.Versions) == 0 {
+		add("kubernetes.versions needs at least one version")
+	} else if err := checkKubernetesVersions(c.Talos.Version, c.Kubernetes.Versions); err != nil {
+		errs = append(errs, err)
+	}
+
+	if c.Cilium.LocalASN <= 0 {
+		add("cilium.localASN is required")
+	}
+	if len(c.Cilium.Peers) == 0 {
+		add("cilium.peers needs at least one BGP peer")
+	}
+	for i, p := range c.Cilium.Peers {
+		required(fmt.Sprintf("cilium.peers[%d].name", i), p.Name)
+		ipv4(fmt.Sprintf("cilium.peers[%d].address", i), p.Address)
+		if p.ASN <= 0 {
+			add("cilium.peers[%d].asn is required", i)
+		}
+	}
+
+	httpURL("netbird.managementURL", c.NetBird.ManagementURL)
+	httpURL("gateway.acmeServer", c.Gateway.ACMEServer)
+	if c.Gateway.CloudflareAPIToken != "" {
+		if c.DNS.Zone == "" {
+			add("CLOUDFLARE_API_TOKEN is set, but there is no domain or dns.zone to get a certificate for")
+		}
+		required("gateway.acmeServer", c.Gateway.ACMEServer)
+	}
+	return errs
 }

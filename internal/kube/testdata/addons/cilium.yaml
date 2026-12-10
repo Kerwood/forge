@@ -14,7 +14,7 @@ spec:
   releaseName: cilium
   namespace: kube-system
   # Change this to upgrade Cilium on every matching cluster.
-  version: 1.0.4
+  version: 1.0.5
   options:
     wait: true
     timeout: 10m
@@ -47,3 +47,21 @@ spec:
         connectRetryTimeSeconds: 5
         holdTimeSeconds: 9
         keepAliveTimeSeconds: 3
+    # Hubble's relay and UI, turned on per cluster with the forge/hubble
+    # annotation, from the Cilium tile. The UI is served on the default
+    # Gateway.
+    {{- if eq (index .Cluster.metadata.annotations "forge/hubble") "true" }}
+    cilium:
+      hubble:
+        relay:
+          enabled: true
+        ui:
+          enabled: true
+    hubbleUI:
+      httpRoute:
+        enabled: true
+        hostname: hubble.{{ .Cluster.metadata.name }}.k8s.tunnelr.net
+        gateway:
+          name: default
+          namespace: gateway
+    {{- end }}

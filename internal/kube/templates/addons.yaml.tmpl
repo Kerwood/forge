@@ -49,6 +49,26 @@ spec:
         connectRetryTimeSeconds: [[ .Cilium.Timers.ConnectRetryTimeSeconds ]]
         holdTimeSeconds: [[ .Cilium.Timers.HoldTimeSeconds ]]
         keepAliveTimeSeconds: [[ .Cilium.Timers.KeepAliveTimeSeconds ]]
+    # Hubble's relay and UI, turned on per cluster with the forge/hubble
+    # annotation, from the Cilium tile. The UI is served on the default
+    # Gateway.
+    {{- if eq (index .Cluster.metadata.annotations "forge/hubble") "true" }}
+    cilium:
+      hubble:
+        relay:
+          enabled: true
+        ui:
+          enabled: true
+    [[- if .DNS.Zone ]]
+    hubbleUI:
+      httpRoute:
+        enabled: true
+        hostname: hubble.{{ .Cluster.metadata.name }}.[[ .DNS.Zone ]]
+        gateway:
+          name: [[ gatewayName ]]
+          namespace: [[ gatewayNamespace ]]
+    [[- end ]]
+    {{- end }}
 ---
 apiVersion: addons.cluster.x-k8s.io/v1alpha1
 kind: HelmChartProxy
@@ -124,6 +144,53 @@ spec:
       email: [[ .Gateway.ACMEEmail ]]
       [[- end ]]
     [[- end ]]
+[[- if .DNS.Zone ]]
+---
+# The OIDC discovery add-on, in the clusters that have the label: the service
+# account issuer's discovery document and keys, at the issuer
+# https://oidc.<cluster>.<zone>, see internal/kube/issuer.go.
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: oidc-discovery
+spec:
+  clusterSelector:
+    matchLabels:
+      forge/oidc-discovery: "true"
+  repoURL: [[ .OIDCDiscovery.ChartRepo ]]
+  chartName: [[ .OIDCDiscovery.ChartName ]]
+  releaseName: oidc-discovery
+  namespace: oidc-discovery
+  version: [[ .OIDCDiscovery.ChartVersion ]]
+  options:
+    # The HTTPRoute needs the Gateway API CRDs from Cilium, and the
+    # ProxyService the NetBird proxy operator's, so the first tries can fail
+    # on a new cluster. Atomic removes a failed install, so the next try
+    # installs everything.
+    atomic: true
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    hostname: oidc.{{ .Cluster.metadata.name }}.[[ .DNS.Zone ]]
+    [[- if .OIDCDiscoveryPublic ]]
+    netbird:
+      enabled: true
+    [[- end ]]
+    k8s-jwks-proxy:
+      [[- if .OIDCDiscoveryPublic ]]
+      # The NetBird proxy operator exposes LoadBalancer Services.
+      service:
+        type: LoadBalancer
+      [[- end ]]
+      httpRoute:
+        enabled: true
+        gatewayName: [[ gatewayName ]]
+        gatewayNamespace: [[ gatewayNamespace ]]
+        hostnames:
+          - oidc.{{ .Cluster.metadata.name }}.[[ .DNS.Zone ]]
+[[- end ]]
 [[- if .GatewayTLS ]]
 ---
 # The Cloudflare API token for the Gateway's certificate, as manifests the

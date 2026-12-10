@@ -10,6 +10,7 @@ metadata:
     forge/gateway-ip: 10.0.100.1
     forge/lb-start: 10.0.100.2
     forge/lb-stop: 10.0.100.254
+    forge/sa-issuer: https://oidc.homelab-1.k8s.tunnelr.net
 spec:
   controlPlaneRef:
     apiGroup: controlplane.cluster.x-k8s.io

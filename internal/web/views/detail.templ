@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/kerwood/forge/components/tooltip"
 	"strings"
+	"time"
 
 	"github.com/kerwood/forge/components/alertdialog"
 	"github.com/kerwood/forge/components/badge"
@@ -36,6 +37,8 @@ templ ClusterPage(name string, c *kube.ClusterView) {
 			@DemoRemoveDialog(name)
 			@ScaleDialog(name, c)
 			@HADialog(name, c)
+			@HubbleDialog(name, c)
+			@OIDCDialog(name, c)
 			@UpgradeDialog(name, c)
 		}
 	}
@@ -100,18 +103,25 @@ templ ClusterDetail(name string, c *kube.ClusterView) {
 			}
 		}
 	} else {
-		<div class="mb-6 flex items-center justify-between gap-4">
-			<h1 class="text-3xl font-semibold tracking-tight">{ c.Name }</h1>
-			@StatusBadge(c.Status)
+		<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+			<div class="flex items-center gap-3">
+				<h1 class="text-3xl font-semibold tracking-tight">{ c.Name }</h1>
+				@StatusBadge(c.Status)
+			</div>
+			@Toolbar(name, c)
 		</div>
 		if c.Message != "" {
 			<div class={ "mb-6 rounded-lg border px-4 py-3 text-sm " + tone("bad") }>{ c.Message }</div>
 		}
-		<div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-			@stat(icon.Cpu(icon.Props{Size: 14}), "Control plane", fmt.Sprintf("%d/%d", c.ControlPlaneReady, c.ControlPlaneDesired), controlPlaneSubs(c), HAAction(name, c))
-			@stat(icon.Server(icon.Props{Size: 14}), "Workers", fmt.Sprintf("%d/%d", c.WorkersReady, c.WorkersDesired), []string{"ready"}, WorkersAction(name, c))
-			@stat(icon.Network(icon.Props{Size: 14}), "Kubernetes API", orDash(c.Endpoint), apiSubs(c), UpgradeAction(name, c))
-			@stat(icon.Hexagon(icon.Props{Size: 14}), ciliumTitle(c), addonState(c.Cilium), ciliumSubs(c), nil)
+		<div class={ "mb-6 grid gap-4 sm:grid-cols-2", templ.KV("lg:grid-cols-4", c.GatewayIP == ""), templ.KV("lg:grid-cols-5", c.GatewayIP != "") }>
+			@stat(icon.Cpu(icon.Props{Size: 14}), "Control plane", fmt.Sprintf("%d/%d", c.ControlPlaneReady, c.ControlPlaneDesired), controlPlaneSubs(c), nil, nil)
+			@stat(icon.Server(icon.Props{Size: 14}), "Workers", fmt.Sprintf("%d/%d", c.WorkersReady, c.WorkersDesired), []string{"Ready"}, nil, nil)
+			@stat(icon.Network(icon.Props{Size: 14}), "Kubernetes API", orDash(c.Endpoint), apiSubs(c), nil, oidcLine(c))
+			@stat(icon.Hexagon(icon.Props{Size: 14}), ciliumTitle(c), addonState(c.Cilium), ciliumSubs(c), nil, hubbleLine(c))
+			// Only on clusters Forge made, which have a default Gateway.
+			if c.GatewayIP != "" {
+				@stat(icon.Waypoints(icon.Props{Size: 14}), "Default Gateway", c.GatewayIP, gatewaySubs(c), nil, gatewayCert(c))
+			}
 		</div>
 		@card.Card(card.Props{Class: "mb-6 gap-0 overflow-hidden py-0"}) {
 			<div class="border-b border-border px-5 py-3.5">
@@ -502,7 +512,8 @@ templ detail(label string) {
 // stat is one of the summary cards at the top of the cluster page.
 // stat is one of the summary cards. action, if not nil, is shown below the
 // text, like the scale buttons.
-templ stat(ic templ.Component, title, value string, subs []string, action templ.Component) {
+// extra, if not nil, is shown below the lines.
+templ stat(ic templ.Component, title, value string, subs []string, action templ.Component, extra templ.Component) {
 	@card.Card(card.Props{Size: card.SizeSm}) {
 		@card.Header() {
 			@card.Description(card.DescriptionProps{Class: "flex items-center gap-2"}) {
@@ -524,8 +535,11 @@ templ stat(ic templ.Component, title, value string, subs []string, action templ.
 				</div>
 			} else {
 				for i, sub := range subs {
-					<p class={ "text-xs text-muted-foreground", templ.KV("mt-1", i == 0) }>{ sub }</p>
+					<p class={ "text-xs text-muted-foreground [overflow-wrap:anywhere]", templ.KV("mt-1", i == 0) }>{ sub }</p>
 				}
+			}
+			if extra != nil {
+				@extra
 			}
 		}
 	}
@@ -533,9 +547,9 @@ templ stat(ic templ.Component, title, value string, subs []string, action templ.
 
 func controlPlaneSubs(c *kube.ClusterView) []string {
 	if c.HA {
-		return []string{"ready · HA"}
+		return []string{"Ready · HA"}
 	}
-	return []string{"ready"}
+	return []string{"Ready"}
 }
 
 // ciliumTitle is "Cilium v1.20.5", once the version is known.
@@ -547,13 +561,15 @@ func ciliumTitle(c *kube.ClusterView) string {
 }
 
 func ciliumSubs(c *kube.ClusterView) []string {
-	subs := []string{"LB pool " + orDash(c.LoadBalancer)}
-	if c.GatewayIP != "" {
-		gw := "Gateway " + c.GatewayIP
-		if c.GatewayHostname != "" {
-			gw += ", " + c.GatewayHostname
-		}
-		subs = append(subs, gw)
+	return []string{"LB pool " + orDash(c.LoadBalancer)}
+}
+
+// gatewaySubs is the hostname the default Gateway serves, and that it serves
+// plain HTTP only, without a certificate.
+func gatewaySubs(c *kube.ClusterView) []string {
+	subs := []string{orDash(c.GatewayHostname)}
+	if !c.GatewayTLS {
+		subs = append(subs, "HTTP only")
 	}
 	return subs
 }
@@ -635,5 +651,45 @@ templ addonName(a kube.Addon) {
 				{ a.Description }
 			}
 		}
+	}
+}
+
+// gatewayCert is the state of the default Gateway's certificate, with
+// cert-manager's explanation on hover. Nothing when the Gateway has no HTTPS.
+templ gatewayCert(c *kube.ClusterView) {
+	if c.GatewayTLS {
+		{{ text, color, message := certLine(c.GatewayCert, time.Now()) }}
+		@tooltip.Tooltip() {
+			<p class={ "mt-1 flex w-fit cursor-help items-center gap-1.5 text-xs", color } tabindex="0" { tooltip.Trigger(ctx)... }>
+				<span class="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true"></span>
+				{ text }
+			</p>
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideBottom}) {
+				{ message }
+			}
+		}
+	}
+}
+
+// certSoon is when an issued certificate is close to expiring. cert-manager
+// renews it 30 days before, so a certificate this close has failed to renew.
+const certSoon = 14 * 24 * time.Hour
+
+func certLine(cert *kube.CertView, now time.Time) (text, color, message string) {
+	// A date that never breaks over two lines.
+	date := func(t time.Time) string { return t.Format("2\u00a0Jan\u00a02006") }
+	switch {
+	case cert == nil:
+		return "TLS certificate pending", "text-amber-400", "Waiting for cert-manager and the default Gateway's Certificate."
+	case cert.State == kube.CertIssued && !cert.NotAfter.IsZero() && cert.NotAfter.Sub(now) < certSoon:
+		return "TLS expires " + date(cert.NotAfter), "text-amber-400", orDash(cert.Message)
+	case cert.State == kube.CertIssued && !cert.NotAfter.IsZero():
+		return "TLS valid until " + date(cert.NotAfter), "text-emerald-400", orDash(cert.Message)
+	case cert.State == kube.CertIssued:
+		return "TLS certificate issued", "text-emerald-400", orDash(cert.Message)
+	case cert.State == kube.CertFailed:
+		return "TLS certificate failed, retrying", "text-red-400", orDash(cert.Message)
+	default:
+		return "TLS certificate pending", "text-amber-400", orDash(cert.Message)
 	}
 }

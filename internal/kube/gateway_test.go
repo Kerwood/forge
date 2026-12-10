@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
-	"github.com/kerwood/forge/internal/config"
 )
 
 func TestLoadBalancerAddresses(t *testing.T) {
@@ -33,7 +31,7 @@ func TestLoadBalancerAddresses(t *testing.T) {
 }
 
 func TestSlotGatewayAddresses(t *testing.T) {
-	s, err := SlotFor(config.Default(), 3)
+	s, err := SlotFor(testConfig(t), 3)
 	if err != nil {
 		t.Fatal(err)
 	}

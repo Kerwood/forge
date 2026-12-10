@@ -60,6 +60,8 @@ type Params struct {
 	Workers              int
 	WorkerSize           config.MachineSize
 	Slot                 Slot
+	// OIDCDiscovery installs the OIDC discovery add-on, see issuer.go.
+	OIDCDiscovery bool
 
 	Config config.Config
 }
@@ -99,6 +101,12 @@ func ParseForm(cfg config.Config, get func(string) string) (Params, FormErrors) 
 	// The name prefixes the other resource names, and the Secrets CAPI creates.
 	if len(p.Name) > 40 || !nameRe.MatchString(p.Name) {
 		errs["name"] = "Lowercase letters, digits and dashes, starting with a letter, at most 40 characters."
+	}
+	if get("oidcDiscovery") != "" {
+		if cfg.DNS.Zone == "" {
+			errs["oidcDiscovery"] = "Needs a DNS zone in Forge's settings."
+		}
+		p.OIDCDiscovery = true
 	}
 	if _, ok := cfg.Kubernetes.Version(p.KubernetesVersion); !ok {
 		errs["kubernetesVersion"] = "Pick one of the offered versions."
@@ -188,6 +196,12 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 	// add-on provider uninstalls the releases of a deleted HelmChartProxy.
 	if !k.config.NetBirdOperator() {
 		if err := k.removeAddon(ctx, "netbird", k.config.NetBird.ChartName); err != nil {
+			return err
+		}
+	}
+	// The OIDC discovery add-on serves an issuer under the zone.
+	if k.config.DNS.Zone == "" {
+		if err := k.removeAddon(ctx, "oidc-discovery", k.config.OIDCDiscovery.ChartName); err != nil {
 			return err
 		}
 	}

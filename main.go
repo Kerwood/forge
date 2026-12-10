@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -24,7 +25,7 @@ import (
 
 func main() {
 	addr := flag.String("listen", ":8080", "address to listen on")
-	configPath := flag.String("config", "", "path to the config file, defaults are used when empty")
+	configPath := flag.String("config", "", "path to the config file, see config.example.yaml")
 	dnsListen := flag.String("dns-listen", "", "address the DNS server listens on, overrides dns.listen in the config")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
@@ -48,7 +49,9 @@ func run(addr, configPath, dnsListen string) error {
 
 	cfg, err := config.Load(configPath)
 	if err != nil {
-		return err
+		// As plain text, since the log would put the list of problems on one line.
+		fmt.Fprintln(os.Stderr, err)
+		return errors.New("the config isn't valid")
 	}
 	if dnsListen != "" {
 		cfg.DNS.Listen = dnsListen

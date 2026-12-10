@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
-func TestDefaultsAreValid(t *testing.T) {
-	cfg, err := Load("")
+func TestExampleIsValid(t *testing.T) {
+	cfg, err := Load("../../config.example.yaml")
 	if err != nil {
-		t.Fatalf("the defaults: %v", err)
+		t.Fatalf("config.example.yaml: %v", err)
 	}
 	v, ok := cfg.Kubernetes.Version("v1.37.3")
 	if !ok || !strings.Contains(v.Warning, "Cilium") {
@@ -20,12 +22,133 @@ func TestDefaultsAreValid(t *testing.T) {
 	if cfg.Kubernetes.Versions[0].Version != "v1.36.7" {
 		t.Errorf("the default should be v1.36.7, got %s", cfg.Kubernetes.Versions[0].Version)
 	}
+	if cfg.DNS.Zone != "k8s.tunnelr.net" || cfg.NetBird.ProxyDomain != "tunnelr.net" {
+		t.Errorf("the zone and proxy domain should come from the domain, got %q and %q", cfg.DNS.Zone, cfg.NetBird.ProxyDomain)
+	}
 }
 
-func load(t *testing.T, yaml string) (Config, error) {
-	t.Helper()
+// The ConfigMap in deploy/ holds the same settings as the example.
+func TestDeployConfigMatchesExample(t *testing.T) {
+	manifests, err := os.ReadFile("../../deploy/deployment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, err := os.ReadFile("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, doc := range strings.Split(string(manifests), "\n---\n") {
+		var cm struct {
+			Kind string            `json:"kind"`
+			Data map[string]string `json:"data"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
+			t.Fatal(err)
+		}
+		if cm.Kind == "ConfigMap" {
+			if strings.TrimSpace(cm.Data["config.yaml"]) != strings.TrimSpace(string(example)) {
+				t.Error("the ConfigMap's config.yaml differs from config.example.yaml")
+			}
+			return
+		}
+	}
+	t.Error("no ConfigMap in deploy/deployment.yaml")
+}
+
+func TestNoConfigFile(t *testing.T) {
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "-config") {
+		t.Errorf("Forge should refuse to start without a config file, got %v", err)
+	}
+}
+
+func TestRequiredSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("namespace: clusters\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("a file without the site settings should be refused")
+	}
+	for _, field := range []string{
+		"proxmox.allowedNodes", "proxmox.sourceNode", "proxmox.templateID", "network.gateway",
+		"network.dnsServers", "network.loadBalancerBase", "talos.installerImage", "cilium.localASN", "cilium.peers",
+	} {
+		if !strings.Contains(err.Error(), field) {
+			t.Errorf("the error should name %s, got:\n%v", field, err)
+		}
+	}
+}
+
+func TestValidation(t *testing.T) {
+	cases := map[string]struct {
+		yaml, want string
+	}{
+		"bad gateway":     {"network:\n  gateway: 10.5.30\n", "network.gateway"},
+		"bad DNS server":  {"network:\n  dnsServers: [dns.local]\n", "network.dnsServers[0]"},
+		"bad prefix":      {"network:\n  prefix: 28\n", "network.prefix"},
+		"bad domain":      {"domain: not_a_domain\n", "domain"},
+		"bad URL":         {"netbird:\n  managementURL: netbird.example.com\n", "netbird.managementURL"},
+		"peer without IP": {"cilium:\n  localASN: 1\n  peers: [{name: r, asn: 2}]\n", "cilium.peers[0].address"},
+	}
+	for name, tc := range cases {
+		_, err := load(t, tc.yaml)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: the error should name %s, got %v", name, tc.want, err)
+		}
+	}
+}
+
+func TestCloudflareTokenNeedsZone(t *testing.T) {
+	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
+	if _, err := load(t, ""); err == nil || !strings.Contains(err.Error(), "CLOUDFLARE_API_TOKEN") {
+		t.Errorf("a token without a zone should be refused, got %v", err)
+	}
+	if _, err := load(t, "domain: example.com\n"); err != nil {
+		t.Errorf("a token with a domain: %v", err)
+	}
+}
+
+func TestDerivedSettings(t *testing.T) {
+	cfg, err := load(t, "domain: Example.com.\ndns:\n  zone: lab.example.net\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Domain != "example.com" || cfg.DNS.Zone != "lab.example.net" || cfg.NetBird.ProxyDomain != "example.com" {
+		t.Errorf("a set zone wins over the domain, got domain %q zone %q proxy %q", cfg.Domain, cfg.DNS.Zone, cfg.NetBird.ProxyDomain)
+	}
+	cfg, err = load(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DNS.Zone != "" {
+		t.Errorf("without a domain there is no zone, got %q", cfg.DNS.Zone)
+	}
+}
+
+// The sections of the smallest valid site. A test that sets a section
+// replaces it, except talos, which keeps the installer image.
+var siteSections = map[string]string{
+	"proxmox": "proxmox:\n  allowedNodes: [pve]\n  sourceNode: pve\n  templateID: 100\n",
+	"network": "network:\n  gateway: 192.168.1.1\n  dnsServers: [192.168.1.1]\n  loadBalancerBase: 10.0.100.0\n",
+	"cilium":  "cilium:\n  localASN: 64513\n  peers: [{name: router, address: 192.168.1.1, asn: 64512}]\n",
+	"talos":   "talos:\n  installerImage: factory.talos.dev/nocloud-installer/abc\n",
+}
+
+// load reads the test's settings on top of a minimal valid site.
+func load(t *testing.T, settings string) (Config, error) {
+	t.Helper()
+	text := settings
+	for _, key := range []string{"proxmox", "network", "cilium", "talos"} {
+		switch {
+		case !strings.Contains(settings, key+":\n"):
+			text += siteSections[key]
+		case key == "talos":
+			text = strings.Replace(text, "talos:\n", siteSections["talos"], 1)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return Load(path)

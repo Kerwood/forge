@@ -31,9 +31,12 @@ Kubernetes API ──watch──► informers ──► broker ──► GET /ev
 - **Downloads** of the kubeconfig and talosconfig come from the `<cluster>-kubeconfig` and
   `<cluster>-talosconfig` Secrets.
 
-The site settings that are the same for every cluster (Proxmox template, node network, Talos version,
-BGP peers) are in the config file. The defaults are in `internal/config/config.go`. The form only asks
-for the name, Kubernetes version and sizes.
+The site settings that are the same for every cluster (domain, Proxmox template, node network, Talos
+version, BGP peers) are in a config file, given with `-config`. See `config.example.yaml`. The built-in
+defaults in `internal/config/config.go` only hold what fits any site, so the file must set the rest, and
+Forge lists every missing or invalid setting at startup. Secrets are only read from the environment:
+`NETBIRD_API_KEY` and `CLOUDFLARE_API_TOKEN`. The Settings page (the cog in the header) shows the
+settings Forge runs with. The form only asks for the name, Kubernetes version and sizes.
 
 ## Slots
 
@@ -68,6 +71,7 @@ Needs Go and [just](https://github.com/casey/just). templ is a Go tool dependenc
 
 ```sh
 export KUBECONFIG=~/talos/management.kubeconfig
+cp config.example.yaml config.yaml   # once, then edit it; git ignores it
 just run    # http://127.0.0.1:8080
 just dev    # live reload on .templ and .go changes
 just test

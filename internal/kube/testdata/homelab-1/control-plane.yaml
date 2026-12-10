@@ -49,3 +49,13 @@ spec:
           apiVersion: v1alpha1
           kind: KubeProxyConfig
           enabled: false
+          ---
+          apiVersion: v1alpha1
+          kind: KubeServiceAccountConfig
+          issuer:
+            issuerURL: https://oidc.homelab-1.k8s.tunnelr.net
+          ---
+          apiVersion: v1alpha1
+          kind: KubeAPIServerConfig
+          extraArgs:
+            service-account-jwks-uri: https://oidc.homelab-1.k8s.tunnelr.net/openid/v1/jwks

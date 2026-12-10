@@ -1,0 +1,141 @@
+package views
+
+import (
+	"fmt"
+
+	"github.com/kerwood/forge/components/alertdialog"
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/icon"
+	"github.com/kerwood/forge/components/spinner"
+	"github.com/kerwood/forge/internal/kube"
+)
+
+const hubbleDialogID = "hubble-dialog"
+
+// hubbleHint says why the Hubble button is disabled, or "" when it isn't.
+func hubbleHint(c *kube.ClusterView) string {
+	switch {
+	case c.Status == kube.StatusDeleting:
+		return "The cluster is being deleted."
+	case !c.Cilium.Ready:
+		return "Cilium isn't ready."
+	case c.Hubble.Busy():
+		if c.Hubble.Enabled {
+			return "Hubble is starting."
+		}
+		return "Hubble is being removed."
+	default:
+		return ""
+	}
+}
+
+// HubbleAction turns Hubble's relay and UI on or off.
+templ HubbleAction(name string, c *kube.ClusterView) {
+	@toolbarButton(hubbleHint(c), hubbleHint(c) != "", hubbleDialogTrigger(name), icon.Activity(iconStart())) {
+		if c.Hubble.Enabled {
+			Disable Hubble
+		} else {
+			Enable Hubble
+		}
+	}
+}
+
+func hubbleDialogTrigger(name string) templ.Attributes {
+	attrs := alertdialog.TriggerFor(hubbleDialogID)
+	attrs["hx-get"] = clusterURL(name) + "/hubble/form"
+	attrs["hx-target"] = "#hubble-dialog-body"
+	attrs["hx-swap"] = "innerHTML"
+	return attrs
+}
+
+// hubbleURL is the Hubble UI on the default Gateway.
+func hubbleURL(c *kube.ClusterView) string {
+	if c.GatewayTLS {
+		return "https://" + c.HubbleHost
+	}
+	return "http://" + c.HubbleHost
+}
+
+// hubbleLine is Hubble's state, below the Cilium tile's lines: starting or
+// stopping, or a link to the UI once it runs. Nothing while it is off: the
+// toolbar's button says so.
+templ hubbleLine(c *kube.ClusterView) {
+	{{ h := c.Hubble }}
+	if h.Enabled || h.Busy() {
+		<p class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+			if h.Busy() {
+				@spinner.Spinner(spinner.Props{Class: "size-3"})
+				if h.Enabled {
+					Hubble starting
+				} else {
+					Hubble stopping
+				}
+			} else if h.Enabled && c.HubbleHost != "" {
+				Hubble
+				<a class="inline-flex items-center gap-0.5 text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground" href={ templ.SafeURL(hubbleURL(c) + "/") } target="_blank" rel="noopener">
+					Open UI
+					@icon.ArrowUpRight(icon.Props{Size: 12})
+				</a>
+			} else {
+				Hubble on
+			}
+		</p>
+	}
+}
+
+// HubbleDialog confirms turning Hubble on or off. Its body is loaded when it
+// opens, so it matches the current state.
+templ HubbleDialog(name string, c *kube.ClusterView) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: hubbleDialogID}) {
+		@alertdialog.Content() {
+			<div id="hubble-dialog-body" class="contents">
+				@HubbleDialogBody(name, c)
+			</div>
+		}
+	}
+}
+
+templ HubbleDialogBody(name string, c *kube.ClusterView) {
+	@alertdialog.Header() {
+		@alertdialog.Title() {
+			if c.Hubble.Enabled {
+				Disable Hubble?
+			} else {
+				Enable Hubble?
+			}
+		}
+		@alertdialog.Description() {
+			if c.Hubble.Enabled {
+				This removes Hubble Relay and the Hubble UI from { name }. Cilium and the
+				cluster's network keep running.
+			} else {
+				Adds the Hubble UI to { name }, showing network flows and dropped packets. Takes
+				a minute or two.
+			}
+		}
+		if !c.Hubble.Enabled && c.HubbleHost != "" {
+			@alertdialog.Description() {
+				The UI will be at <span class="font-mono text-foreground">{ hubbleURL(c) }</span>, on your
+				network and NetBird.
+			}
+		}
+	}
+	<form id="hubble-form" hx-post={ clusterURL(name) + "/hubble" } hx-target="#hubble-error" hx-disabled-elt="#hubble-submit">
+		<input type="hidden" name="enable" value={ fmt.Sprint(!c.Hubble.Enabled) }/>
+		<div id="hubble-error"></div>
+	</form>
+	@alertdialog.Footer() {
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(hubbleDialogID)}) {
+			Cancel
+		}
+		if c.Hubble.Enabled {
+			@button.Button(button.Props{ID: "hubble-submit", Type: button.TypeSubmit, Form: "hubble-form", Variant: button.VariantDestructive}) {
+				Disable Hubble
+			}
+		} else {
+			@button.Button(button.Props{ID: "hubble-submit", Type: button.TypeSubmit, Form: "hubble-form"}) {
+				Enable Hubble
+			}
+		}
+	}
+}

@@ -3,8 +3,6 @@ package kube
 import (
 	"testing"
 	"time"
-
-	"github.com/kerwood/forge/internal/config"
 )
 
 func TestScaling(t *testing.T) {
@@ -55,7 +53,7 @@ func TestCheckSettled(t *testing.T) {
 }
 
 func TestWorkerLimits(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig(t)
 	// A slot has room for 11 nodes, and the config allows 10 workers.
 	if got := MaxWorkers(cfg, 1); got != 10 {
 		t.Errorf("MaxWorkers with 1 control plane node = %d, want 10", got)

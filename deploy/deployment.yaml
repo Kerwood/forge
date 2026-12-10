@@ -15,12 +15,76 @@ metadata:
   name: forge
   namespace: forge
 data:
-  # Overrides the built-in defaults, see internal/config/config.go.
+  # Forge's settings, the same as config.example.yaml. Forge reads them at
+  # startup: restart it after a change.
   config.yaml: |
+    # Forge's settings. Start Forge with -config <file>.
+    #
+    # Settings marked "required" describe your site and have no default. The rest
+    # have built-in defaults, shown here commented out or with their default value,
+    # see internal/config/config.go. Forge checks the file at startup and lists
+    # every problem it finds.
+    #
+    # Secrets are never read from this file, only from the environment:
+    #   NETBIRD_API_KEY       a NetBird service user's token. Without it, no
+    #                         NetBird add-ons are installed.
+    #   CLOUDFLARE_API_TOKEN  Zone > DNS > Edit and Zone > Zone > Read, for the
+    #                         domain. Without it, the Gateways serve HTTP only.
+    #
+    # This example is a homelab with one Proxmox node, the node network
+    # 10.5.30.0/24 on VLAN 30, and a router at 10.5.30.1 that peers BGP.
+
+    # The main domain. Optional. The DNS zone defaults to k8s.<domain> and the
+    # NetBird proxy domain to <domain>. Without a domain or dns.zone, the Gateways
+    # get no hostname and no certificate.
+    domain: tunnelr.net
+
+    ui:
+      # The text at the bottom of every page. Empty hides the footer.
+      footer: "Patrick Kerwood @ Powered by a bunch of small penguins."
+
+    # The namespace in the management cluster that holds every cluster.
     namespace: clusters
+
+    proxmox:
+      # Required: the Proxmox nodes VMs may be placed on.
+      allowedNodes: [proxmox]
+      # Required: the node the Talos template lives on, and its VM ID.
+      sourceNode: proxmox
+      templateID: 120
+      storage: local-zfs
+      format: raw
+      bridge: vmbr0
+      # The VLAN tag of the node network. 0 is untagged.
+      vlan: 30
+      # The percentage of a host's memory the Proxmox provider may allocate.
+      memoryAdjustment: 85
+
+    network:
+      # Required: the node network's gateway. With the prefix, it gives the node
+      # network, which is split into /28 slots, one per cluster. Slot 0 is kept
+      # for the gateway and other hosts.
+      gateway: 10.5.30.1
+      prefix: 24
+      # Required: the DNS servers the nodes use.
+      dnsServers: [10.5.10.53]
+      # The node's network interface, for the control plane VIP.
+      link: eth0
+      # Required: the LoadBalancer pool of slot 1. Slot n gets the /24 that is
+      # n-1 /24s after it: 10.0.100.0/24, 10.0.101.0/24, and so on. The router
+      # must accept these routes from the nodes.
+      loadBalancerBase: 10.0.100.0
+
+    talos:
+      version: v1.14.7
+      # Required: the installer image without a tag, from factory.talos.dev.
+      installerImage: factory.talos.dev/nocloud-installer/ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515
+      installDisk: /dev/sda
+      # ccmManifest: https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml
+
     kubernetes:
-      # The first is the default. They must be versions the Talos version
-      # supports; Forge refuses to start otherwise.
+      # The versions offered in the create form. The first is the default. They
+      # must be versions the Talos version supports.
       versions:
         - v1.36.7
         - v1.35.11
@@ -28,6 +92,61 @@ data:
           warning: >-
             Cilium 1.20 doesn't officially support Kubernetes 1.37. The cluster
             runs, but Cilium hasn't been tested with this version.
+
+    cilium:
+      # Required: the nodes' BGP ASN, and the peers they announce the
+      # LoadBalancer pools to.
+      localASN: 64513
+      peers:
+        - name: router
+          address: 10.5.30.1
+          asn: 64512
+      # chartVersion: 1.0.5
+      # timers:
+      #   connectRetryTimeSeconds: 5
+      #   holdTimeSeconds: 9
+      #   keepAliveTimeSeconds: 3
+
+    # DNS for the zone: Forge answers <anything>.<cluster>.<zone> with the address
+    # of the cluster's default Gateway. Point your DNS server's forwarding for the
+    # zone at Forge. With a zone, new clusters also get the service account issuer
+    # https://oidc.<cluster>.<zone>, for workload identity federation.
+    dns:
+      # zone: k8s.tunnelr.net   # defaults to k8s.<domain>
+      listen: ":8053"
+
+    # The default Gateway in every cluster.
+    gateway:
+      # The ACME server. Let's Encrypt's staging server is
+      # https://acme-staging-v02.api.letsencrypt.org/directory
+      acmeServer: https://acme-v02.api.letsencrypt.org/directory
+      # An email for the ACME account. Optional.
+      # acmeEmail: you@example.com
+
+    # The OIDC discovery add-on, turned on per cluster in the create form or on
+    # the cluster's page. It publishes the service account issuer
+    # https://oidc.<cluster>.<zone>: on the default Gateway, and with NetBird, when
+    # netbird.proxyDomain covers the zone, publicly without login. Needs a zone.
+    # oidcDiscovery:
+    #   chartVersion: 1.0.0
+
+    # Only used when NETBIRD_API_KEY is set.
+    netbird:
+      # The NetBird management URL. Empty is NetBird Cloud.
+      managementURL: https://netbird.kerwood.dk
+      # proxyDomain: tunnelr.net   # defaults to <domain>
+      # NetBird's own Kubernetes operator. Turning it off uninstalls it.
+      operator:
+        enabled: false
+
+    # Sizes in the create form.
+    # controlPlane: {cores: 2, memoryMiB: 4096, diskGB: 10}
+    # workers:
+    #   default: {cores: 2, memoryMiB: 4096, diskGB: 10}
+    #   maxReplicas: 10
+    #   maxCores: 16
+    #   maxMemoryMiB: 65536
+    #   maxDiskGB: 500
 ---
 apiVersion: apps/v1
 kind: Deployment

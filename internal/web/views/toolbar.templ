@@ -1,0 +1,35 @@
+package views
+
+import (
+	"github.com/kerwood/forge/components/button"
+	"github.com/kerwood/forge/components/icon"
+	"github.com/kerwood/forge/internal/kube"
+)
+
+// toolbarButton is one of the cluster's actions, in the toolbar right of its
+// name. hint says why it is disabled, shown on hover: on the wrapper, since a
+// disabled button gets no mouse events.
+templ toolbarButton(hint string, disabled bool, attrs templ.Attributes, ic templ.Component) {
+	<span title={ hint }>
+		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Disabled: disabled, Attributes: attrs}) {
+			@ic
+			{ children... }
+		}
+	</span>
+}
+
+// iconStart is the props of an icon at the start of a button's label.
+func iconStart() icon.Props {
+	return icon.Props{Attributes: templ.Attributes{"data-icon": "inline-start"}}
+}
+
+// Toolbar is the cluster's actions, right of its name.
+templ Toolbar(name string, c *kube.ClusterView) {
+	<div class="flex flex-wrap items-center gap-2">
+		@WorkersAction(name, c)
+		@UpgradeAction(name, c)
+		@HAAction(name, c)
+		@HubbleAction(name, c)
+		@OIDCAction(name, c)
+	</div>
+}

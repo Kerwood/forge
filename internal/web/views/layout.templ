@@ -24,27 +24,41 @@ templ Layout(title string) {
 		</head>
 		<body class="flex min-h-screen flex-col">
 			<header class="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
-				<div class="mx-auto flex h-20 max-w-7xl items-center justify-between px-6">
+				<div class="mx-auto flex h-20 max-w-7xl items-center justify-between gap-3 px-6">
 					<a href="/" class="flex items-center gap-3 text-2xl font-semibold tracking-tight">
 						<span class="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
 							@icon.Anvil(icon.Props{Size: 20})
 						</span>
 						Forge
 					</a>
-					@button.Button(button.Props{Href: "/clusters/new", Size: button.SizeSm}) {
-						@icon.Plus(icon.Props{Attributes: templ.Attributes{"data-icon": "inline-start"}})
-						New cluster
-					}
+					<div class="flex items-center gap-3">
+						@button.Button(button.Props{Href: "/clusters/new", Size: button.SizeSm, Attributes: templ.Attributes{"aria-label": "New cluster"}}) {
+							@icon.Plus(icon.Props{Attributes: templ.Attributes{"data-icon": "inline-start"}})
+							<span class="hidden sm:inline">New cluster</span>
+						}
+						<div class="h-6 w-px bg-border" aria-hidden="true"></div>
+						@button.Button(button.Props{
+							Href:       "/settings",
+							Size:       button.SizeIconSm,
+							Variant:    button.VariantOutline,
+							Class:      settingsButtonClass(title == "Settings"),
+							Attributes: templ.Attributes{"aria-label": "Settings", "title": "Settings"},
+						}) {
+							@icon.Settings(icon.Props{Size: 16})
+						}
+					</div>
 				</div>
 			</header>
 			<main class="mx-auto w-full max-w-7xl flex-1 px-6 py-10">
 				{ children... }
 			</main>
-			<footer class="border-t border-border">
-				<div class="mx-auto max-w-7xl px-6 py-4 text-xs text-muted-foreground">
-					{ "Patrick Kerwood @ Powered by a bunch of small penguins." }
-				</div>
-			</footer>
+			if footer := site(ctx).Footer; footer != "" {
+				<footer class="border-t border-border">
+					<div class="mx-auto max-w-7xl px-6 py-4 text-xs text-muted-foreground">
+						{ footer }
+					</div>
+				</footer>
+			}
 		</body>
 	</html>
 }
@@ -60,4 +74,12 @@ templ PageHeader(title, description string) {
 		</div>
 		{ children... }
 	</div>
+}
+
+// settingsButtonClass highlights the settings button on its own page.
+func settingsButtonClass(active bool) string {
+	if active {
+		return "bg-muted text-foreground dark:bg-input/50"
+	}
+	return "text-muted-foreground hover:text-foreground"
 }

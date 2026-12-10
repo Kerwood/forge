@@ -11,6 +11,10 @@ metadata:
     # Picked up by the shared HelmChartProxy.
     cni: cilium
     forge/slot: "{{ .Slot.N }}"
+    {{- if .OIDCDiscovery }}
+    # Picked up by the OIDC discovery HelmChartProxy.
+    forge/oidc-discovery: "true"
+    {{- end }}
   annotations:
     # The LoadBalancer pool, read by the shared HelmChartProxy: its first
     # address for the default Gateway, the rest for other Services.
@@ -18,6 +22,10 @@ metadata:
     forge/gateway-ip: {{ .Slot.GatewayIP }}
     forge/lb-start: {{ .Slot.ServicesStart }}
     forge/lb-stop: {{ .Slot.ServicesStop }}
+    {{- with .ServiceAccountIssuer }}
+    # The service account issuer the control plane gets, see issuer.go.
+    forge/sa-issuer: {{ . }}
+    {{- end }}
 spec:
   controlPlaneRef:
     apiGroup: controlplane.cluster.x-k8s.io
@@ -104,6 +112,20 @@ spec:
           apiVersion: v1alpha1
           kind: KubeProxyConfig
           enabled: false
+          {{- with .ServiceAccountIssuer }}
+          ---
+          # A stable service account issuer, for workload identity federation,
+          # see internal/kube/issuer.go.
+          apiVersion: v1alpha1
+          kind: KubeServiceAccountConfig
+          issuer:
+            issuerURL: {{ . }}
+          ---
+          apiVersion: v1alpha1
+          kind: KubeAPIServerConfig
+          extraArgs:
+            service-account-jwks-uri: {{ . }}/openid/v1/jwks
+          {{- end }}
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
 kind: ProxmoxMachineTemplate

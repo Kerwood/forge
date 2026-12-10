@@ -64,9 +64,10 @@ type remote struct {
 	mu    sync.Mutex
 	state RemoteState
 	err   string
-	// The running informers, by resource. Nil while disconnected, so stale
+	// The running informers, by resource, or by a name of their own for a
+	// second watch of the same resource. Nil while disconnected, so stale
 	// data is never shown.
-	informers map[schema.GroupVersionResource]toolscache.SharedIndexInformer
+	informers map[string]toolscache.SharedIndexInformer
 	// The client of the current connection, nil while disconnected.
 	client dynamic.Interface
 	// The Helm releases read so far, see release.
@@ -150,11 +151,11 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 	wctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w.mu.Lock()
-	w.informers = map[schema.GroupVersionResource]toolscache.SharedIndexInformer{}
+	w.informers = map[string]toolscache.SharedIndexInformer{}
 	w.client = client
 	w.mu.Unlock()
 
-	start := func(f dynamicinformer.DynamicSharedInformerFactory, gvr schema.GroupVersionResource) error {
+	startAs := func(key string, f dynamicinformer.DynamicSharedInformerFactory, gvr schema.GroupVersionResource) error {
 		inf := f.ForResource(gvr).Informer()
 		publish := func(any) {
 			w.set(RemoteConnected, nil)
@@ -176,10 +177,13 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 		}
 		w.mu.Lock()
 		if w.informers != nil {
-			w.informers[gvr] = inf
+			w.informers[key] = inf
 		}
 		w.mu.Unlock()
 		return nil
+	}
+	start := func(f dynamicinformer.DynamicSharedInformerFactory, gvr schema.GroupVersionResource) error {
+		return startAs(gvr.String(), f, gvr)
 	}
 
 	all := dynamicinformer.NewDynamicSharedInformerFactory(client, 0)
@@ -200,6 +204,17 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 	if err := start(demo, deploymentGVR); err != nil {
 		return err
 	}
+	// Hubble's relay and UI, see hubble.go.
+	hubble := dynamicinformer.NewFilteredDynamicSharedInformerFactory(client, 0, "kube-system", func(o *metav1.ListOptions) {
+		o.LabelSelector = "app.kubernetes.io/name in (hubble-relay,hubble-ui)"
+	})
+	if err := startAs(hubbleWatch, hubble, deploymentGVR); err != nil {
+		return err
+	}
+	// The default Gateway's certificate, by name in the Gateway's namespace.
+	gatewayCert := dynamicinformer.NewFilteredDynamicSharedInformerFactory(client, 0, GatewayNamespace, func(o *metav1.ListOptions) {
+		o.FieldSelector = "metadata.name=" + GatewayName
+	})
 	// Kinds whose CRDs come after the control plane is up: Cilium's BGP
 	// CRDs, the Gateway API CRDs Cilium's chart installs, and the
 	// ProxyService of the NetBird proxy operator. Each watch starts once its
@@ -213,6 +228,7 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 		{factory: demo, gvr: gatewayGVR},
 		{factory: demo, gvr: httpRouteGVR},
 		{factory: demo, gvr: proxyServiceGVR},
+		{factory: gatewayCert, gvr: certificateGVR},
 	}
 	startOptional := func() error {
 		for i := range optional {
@@ -295,6 +311,10 @@ type remoteData struct {
 	Nodes    map[string]NodeCapacity
 	Warnings []EventView
 	Demo     DemoView
+	// GatewayCert is the default Gateway's certificate, nil until there is one.
+	GatewayCert *CertView
+	// Whether Hubble's relay or UI exist, and whether both run.
+	HubbleRunning, HubbleReady bool
 }
 
 // client returns the client of a workload cluster's current connection, or
@@ -321,20 +341,23 @@ func (r *remotes) data(name string) remoteData {
 	}
 	w.mu.Lock()
 	d := remoteData{State: w.state, Error: w.err}
-	infs := map[schema.GroupVersionResource]toolscache.SharedIndexInformer{}
+	infs := map[string]toolscache.SharedIndexInformer{}
 	for k, v := range w.informers {
 		infs[k] = v
 	}
 	w.mu.Unlock()
 
-	list := func(gvr schema.GroupVersionResource, fn func(*unstructured.Unstructured)) {
-		if inf, ok := infs[gvr]; ok {
+	listAs := func(key string, fn func(*unstructured.Unstructured)) {
+		if inf, ok := infs[key]; ok {
 			for _, o := range inf.GetStore().List() {
 				if u, ok := o.(*unstructured.Unstructured); ok {
 					fn(u)
 				}
 			}
 		}
+	}
+	list := func(gvr schema.GroupVersionResource, fn func(*unstructured.Unstructured)) {
+		listAs(gvr.String(), fn)
 	}
 	list(bgpNodeConfigGVR, func(u *unstructured.Unstructured) { d.Peers = append(d.Peers, nodePeers(u)...) })
 	sort.Slice(d.Peers, func(i, j int) bool {
@@ -351,6 +374,13 @@ func (r *remotes) data(name string) remoteData {
 	list(gatewayGVR, func(u *unstructured.Unstructured) { gateways = append(gateways, u) })
 	list(proxyServiceGVR, func(u *unstructured.Unstructured) { proxies = append(proxies, u) })
 	list(httpRouteGVR, func(u *unstructured.Unstructured) { routes = append(routes, u) })
+	var hubble []*unstructured.Unstructured
+	listAs(hubbleWatch, func(u *unstructured.Unstructured) { hubble = append(hubble, u) })
+	d.HubbleRunning, d.HubbleReady = hubbleState(hubble)
+	list(certificateGVR, func(u *unstructured.Unstructured) {
+		c := certView(u)
+		d.GatewayCert = &c
+	})
 	d.Demo = demoView(deployments, gateways, proxies, routes)
 	sort.Slice(d.Warnings, func(i, j int) bool { return d.Warnings[i].Time.After(d.Warnings[j].Time) })
 	return d

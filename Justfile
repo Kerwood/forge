@@ -1,6 +1,9 @@
 # Secrets like NETBIRD_API_KEY are read from .env, which git ignores.
 set dotenv-load
 
+# The settings, which git ignores. Copy config.example.yaml to start.
+config := env("FORGE_CONFIG", "config.yaml")
+
 image := "ghcr.io/kerwood/forge:latest"
 tailwind_version := "v4.3.5"
 tailwind := "bin/tailwindcss"
@@ -26,14 +29,14 @@ generate:
 
 # Run against the cluster in $KUBECONFIG
 run: generate
-    go run . -listen 127.0.0.1:8080
+    go run . -listen 127.0.0.1:8080 -config {{config}}
 
 # Rebuild and restart on changes to .templ and .go files, and rebuild the CSS on class changes
 dev:
     #!/usr/bin/env bash
     trap 'kill 0' EXIT
     {{tailwind}} -i assets/css/globals.css -o internal/web/static/app.css --watch &
-    go tool templ generate --watch --proxy="http://127.0.0.1:8080" --cmd="go run . -listen 127.0.0.1:8080"
+    go tool templ generate --watch --proxy="http://127.0.0.1:8080" --cmd="go run . -listen 127.0.0.1:8080 -config {{config}}"
 
 # Add shadcn-templ components, e.g. "just add tabs"
 add +components:
