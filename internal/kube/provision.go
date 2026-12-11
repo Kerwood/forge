@@ -6,7 +6,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -73,7 +75,8 @@ var nameRe = regexp.MustCompile(`^[a-z]([-a-z0-9]*[a-z0-9])?$`)
 
 // ParseForm builds Params from the create form, and validates them against
 // the config. The slot is assigned when the cluster is created.
-func ParseForm(cfg config.Config, get func(string) string) (Params, FormErrors) {
+// ParseForm reads the create form. offered are the Kubernetes versions it offers.
+func ParseForm(cfg config.Config, offered []string, get func(string) string) (Params, FormErrors) {
 	errs := FormErrors{}
 	atoi := func(field string, min, max int) int {
 		v, err := strconv.Atoi(strings.TrimSpace(get(field)))
@@ -108,7 +111,7 @@ func ParseForm(cfg config.Config, get func(string) string) (Params, FormErrors) 
 		}
 		p.OIDCDiscovery = true
 	}
-	if _, ok := cfg.Kubernetes.Version(p.KubernetesVersion); !ok {
+	if !slices.Contains(offered, p.KubernetesVersion) {
 		errs["kubernetesVersion"] = "Pick one of the offered versions."
 	}
 	return p, errs
@@ -120,7 +123,7 @@ func MaxWorkers(cfg config.Config, controlPlaneReplicas int) int {
 	if controlPlaneReplicas < 1 {
 		controlPlaneReplicas = 1
 	}
-	return max(0, min(cfg.Workers.MaxReplicas, MaxNodesPerSlot-controlPlaneReplicas))
+	return max(0, min(cfg.Workers.MaxReplicas, MaxNodesPerSlot(cfg)-controlPlaneReplicas))
 }
 
 // Render renders the CAPI resources of a cluster.
@@ -192,16 +195,11 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 			return fmt.Errorf("%s: %w", u.GetName(), err)
 		}
 	}
-	// Turned off, NetBird's operator is uninstalled from every cluster: the
-	// add-on provider uninstalls the releases of a deleted HelmChartProxy.
-	if !k.config.NetBirdOperator() {
-		if err := k.removeAddon(ctx, "netbird", k.config.NetBird.ChartName); err != nil {
-			return err
-		}
-	}
-	// The OIDC discovery add-on serves an issuer under the zone.
+	// The OIDC discovery add-on serves an issuer under the zone, so without
+	// one it is uninstalled from every cluster: the add-on provider
+	// uninstalls the releases of a deleted HelmChartProxy.
 	if k.config.DNS.Zone == "" {
-		if err := k.removeAddon(ctx, "oidc-discovery", k.config.OIDCDiscovery.ChartName); err != nil {
+		if err := k.removeAddon(ctx, "oidc-discovery", k.config.Charts.OIDCDiscovery.Name); err != nil {
 			return err
 		}
 	}
@@ -294,4 +292,11 @@ func (k *Kube) Secret(ctx context.Context, name, key string) ([]byte, error) {
 		return nil, fmt.Errorf("secret %s has no key %q", name, key)
 	}
 	return v, nil
+}
+
+// NodePrefix is the node network, for the cluster template. The config is
+// checked at startup, so it is valid.
+func (p Params) NodePrefix() netip.Prefix {
+	n, _ := p.Config.Network.NodePrefix()
+	return n
 }

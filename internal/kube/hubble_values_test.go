@@ -45,7 +45,7 @@ func TestCiliumValuesHubble(t *testing.T) {
 	v := render(on)
 	ui, _, _ := unstructuredString(v, "hubbleUI", "httpRoute", "hostname")
 	relay, _ := v["cilium"].(map[string]any)["hubble"].(map[string]any)["relay"].(map[string]any)["enabled"].(bool)
-	if !relay || ui != "hubble.banana.k8s.tunnelr.net" {
+	if !relay || ui != "hubble.banana.k8s.example.org" {
 		t.Errorf("on: relay=%v hostname=%q", relay, ui)
 	}
 }

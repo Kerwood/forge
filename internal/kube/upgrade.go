@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/kerwood/forge/internal/config"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -44,14 +43,14 @@ func minorPatch(v string) (minor, patch int, ok bool) {
 // UpgradeTargets are the offered versions a cluster on current can be
 // upgraded to: a newer patch of its minor version, or the next minor
 // version. Kubernetes can't skip a minor version, or go back.
-func UpgradeTargets(versions []config.KubernetesVersion, current string) []config.KubernetesVersion {
+func UpgradeTargets(versions []string, current string) []string {
 	curMinor, curPatch, ok := minorPatch(current)
 	if !ok {
 		return nil
 	}
-	var out []config.KubernetesVersion
+	var out []string
 	for _, v := range versions {
-		minor, patch, ok := minorPatch(v.Version)
+		minor, patch, ok := minorPatch(v)
 		if !ok {
 			continue
 		}
@@ -61,8 +60,8 @@ func UpgradeTargets(versions []config.KubernetesVersion, current string) []confi
 	}
 	// Oldest first.
 	sort.Slice(out, func(i, j int) bool {
-		mi, pi, _ := minorPatch(out[i].Version)
-		mj, pj, _ := minorPatch(out[j].Version)
+		mi, pi, _ := minorPatch(out[i])
+		mj, pj, _ := minorPatch(out[j])
 		return mi < mj || (mi == mj && pi < pj)
 	})
 	return out
@@ -90,8 +89,8 @@ func (k *Kube) StartUpgrade(ctx context.Context, cluster, target string) error {
 		return err
 	}
 	valid := false
-	for _, v := range UpgradeTargets(k.config.Kubernetes.Versions, current) {
-		valid = valid || v.Version == target
+	for _, v := range UpgradeTargets(k.KubernetesVersions(), current) {
+		valid = valid || v == target
 	}
 	if !valid {
 		return &ScaleError{fmt.Sprintf("%s can't be upgraded to %s.", current, target)}

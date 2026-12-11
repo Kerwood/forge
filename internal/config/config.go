@@ -11,14 +11,13 @@
 package config
 
 import (
-	"bytes"
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -32,32 +31,23 @@ type Config struct {
 	// proxy domain to <domain>. Optional: without a domain or a DNS zone, the
 	// Gateways get no hostname and no certificate.
 	Domain string `json:"domain"`
-	UI     UI     `json:"ui"`
 	// The namespace in the management cluster that holds every cluster.
-	Namespace   string      `json:"namespace"`
-	Proxmox     Proxmox     `json:"proxmox"`
-	Network     Network     `json:"network"`
-	Talos       Talos       `json:"talos"`
-	Kubernetes  Kubernetes  `json:"kubernetes"`
-	Cilium      Cilium      `json:"cilium"`
-	CertManager CertManager `json:"certManager"`
-	NetBird     NetBird     `json:"netbird"`
-	DNS         DNS         `json:"dns"`
-	Gateway     Gateway     `json:"gateway"`
-	// OIDCDiscovery is the capi-oidc-discovery chart, an optional add-on per
-	// cluster that publishes its service account issuer, for workload
-	// identity federation. It needs a DNS zone, which the issuer is under.
-	OIDCDiscovery Chart        `json:"oidcDiscovery"`
-	ControlPlane  MachineSize  `json:"controlPlane"`
-	Workers       WorkerLimits `json:"workers"`
+	Namespace  string     `json:"namespace"`
+	Proxmox    Proxmox    `json:"proxmox"`
+	Network    Network    `json:"network"`
+	Talos      Talos      `json:"talos"`
+	Kubernetes Kubernetes `json:"kubernetes"`
+	BGP        BGP        `json:"bgp"`
+	NetBird    NetBird    `json:"netbird"`
+	DNS        DNS        `json:"dns"`
+	ACME       ACME       `json:"acme"`
+	// Charts are the add-ons' Helm charts.
+	Charts       Charts       `json:"charts"`
+	ControlPlane MachineSize  `json:"controlPlane"`
+	Workers      WorkerLimits `json:"workers"`
 
 	// Path is the file the settings were read from.
 	Path string `json:"-"`
-}
-
-type UI struct {
-	// Footer is the text at the bottom of every page. Empty hides the footer.
-	Footer string `json:"footer"`
 }
 
 type Proxmox struct {
@@ -69,71 +59,149 @@ type Proxmox struct {
 	Storage    string `json:"storage"`
 	Format     string `json:"format"`
 	Bridge     string `json:"bridge"`
-	// VLAN tag of the node network. 0 means untagged.
-	VLAN int `json:"vlan"`
 	// Percentage of a host's memory the Proxmox provider may allocate.
 	MemoryAdjustment int `json:"memoryAdjustment"`
 }
 
+// Network is the node network and the LoadBalancer pools. The node network
+// is split into slots, one per cluster, of SlotSize. Slot 0 holds the gateway
+// and other hosts, and is never used for a cluster. Slot n gets the nth /24
+// of the LoadBalancer network as its pool.
 type Network struct {
-	// The node subnet prefix length, gateway and DNS servers. The subnet is
-	// split into /28 slots, one per cluster. Slot 0 is reserved for the
-	// gateway and other hosts on the network.
-	Prefix     int      `json:"prefix"`
-	Gateway    string   `json:"gateway"`
+	// The node network, like 10.5.30.0/24.
+	NodeNetwork string `json:"nodeNetwork"`
+	// The node network's gateway. It must be in slot 0.
+	Gateway string `json:"gateway"`
+	// The VLAN tag of the node network. 0 is untagged.
+	VLAN       int      `json:"vlan"`
 	DNSServers []string `json:"dnsServers"`
 	// The name of the node's network interface, for the VIP.
 	Link string `json:"link"`
-	// The LoadBalancer pool of slot 1. Slot n gets the /24 that is n-1 /24s
-	// after it, so 10.0.100.0 gives 10.0.100.0/24, 10.0.101.0/24, and so on.
-	LoadBalancerBase string `json:"loadBalancerBase"`
+	// The prefix length of a slot. A /28 has 13 node IPs, of which 2 are kept
+	// free for rolling updates. Existing clusters keep their addresses when
+	// this changes: new clusters skip any slot that overlaps them, until they
+	// are deleted.
+	SlotSize int `json:"slotSize"`
+	// The LoadBalancer pools, like 10.0.96.0/20: a /24 per slot, slot 0's
+	// unused. The router must accept routes in it from the nodes.
+	LoadBalancerNetwork string `json:"loadBalancerNetwork"`
+}
+
+// NodePrefix is the node network, if it is valid.
+func (n Network) NodePrefix() (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(n.NodeNetwork)
+	if err != nil || !p.Addr().Is4() {
+		return netip.Prefix{}, fmt.Errorf("network.nodeNetwork: %q is not an IPv4 network like 10.5.30.0/24", n.NodeNetwork)
+	}
+	if p != p.Masked() {
+		return netip.Prefix{}, fmt.Errorf("network.nodeNetwork: %q has host bits set, did you mean %s?", n.NodeNetwork, p.Masked())
+	}
+	return p, nil
+}
+
+// LoadBalancerPrefix is the LoadBalancer network, if it is valid.
+func (n Network) LoadBalancerPrefix() (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(n.LoadBalancerNetwork)
+	if err != nil || !p.Addr().Is4() {
+		return netip.Prefix{}, fmt.Errorf("network.loadBalancerNetwork: %q is not an IPv4 network like 10.0.96.0/20", n.LoadBalancerNetwork)
+	}
+	if p != p.Masked() {
+		return netip.Prefix{}, fmt.Errorf("network.loadBalancerNetwork: %q has host bits set, did you mean %s?", n.LoadBalancerNetwork, p.Masked())
+	}
+	return p, nil
+}
+
+// Slots is the number of slots in the node network, slot 0 included.
+func (n Network) Slots() int {
+	p, err := n.NodePrefix()
+	if err != nil || n.SlotSize <= p.Bits() {
+		return 0
+	}
+	return 1 << (n.SlotSize - p.Bits())
 }
 
 type Talos struct {
 	Version string `json:"version"`
-	// The installer image without a tag, e.g. factory.talos.dev/nocloud-installer/<schematic>.
+	// The Image Factory schematic ID, from factory.talos.dev: which system
+	// extensions the image has, like qemu-guest-agent. The installer is
+	// factory.talos.dev/nocloud-installer/<schematic>:<version>.
+	Schematic string `json:"schematic"`
+	// An installer image without a tag, instead of the Image Factory's, like
+	// a mirror or a self-built image. The tag is the Talos version.
 	InstallerImage string `json:"installerImage"`
 	// The disk Talos installs to.
 	InstallDisk string `json:"installDisk"`
-	// URL of the Talos cloud controller manager manifest.
+	// The URL of the Talos cloud controller manager manifest. Empty is the
+	// newest CCM release for the Talos minor version, found at startup, see
+	// ResolveCCMManifest.
 	CCMManifest string `json:"ccmManifest"`
 }
 
-type Kubernetes struct {
-	// The versions offered in the create form. The first is the default.
-	// Each must be one the Talos version supports, see talosKubernetes.
-	Versions []KubernetesVersion `json:"versions"`
-}
-
-// KubernetesVersion is a version offered in the create form. In the config
-// file it is either a version, like v1.36.7, or an object with a warning.
-type KubernetesVersion struct {
-	Version string `json:"version"`
-	// Warning is shown in the create form when the version is picked, like
-	// for a version Cilium doesn't officially support.
-	Warning string `json:"warning,omitempty"`
-}
-
-func (v *KubernetesVersion) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err == nil {
-		*v = KubernetesVersion{Version: s}
-		return nil
+// Installer is the installer image, with the Talos version as its tag.
+func (t Talos) Installer() string {
+	image := t.InstallerImage
+	if image == "" {
+		image = "factory.talos.dev/nocloud-installer/" + t.Schematic
 	}
-	type plain KubernetesVersion
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	return dec.Decode((*plain)(v))
+	return image + ":" + t.Version
 }
 
-// Sorted returns the versions from the oldest to the newest, for showing
-// them. The default is still the first one in the config.
-func (k Kubernetes) Sorted() []KubernetesVersion {
-	out := slices.Clone(k.Versions)
-	slices.SortStableFunc(out, func(a, b KubernetesVersion) int {
-		return cmp.Compare(versionKey(a.Version), versionKey(b.Version))
+// Kubernetes is the Kubernetes versions the create form offers. By default
+// Forge looks them up: the newest patch of each of the newest Minors minor
+// versions the Talos version supports, from Talos' kubelet images, see
+// internal/kube/k8sversions.go. Versions is a fixed list instead.
+type Kubernetes struct {
+	// How many minor versions to offer, the newest the Talos version supports.
+	Minors int `json:"minors"`
+	// The version picked in the create form: a minor version, like v1.36, at
+	// its newest offered patch, or an exact version. Empty is the newest.
+	Default string `json:"default"`
+	// A fixed list of versions, like v1.36.7, instead of looking them up.
+	Versions []string `json:"versions,omitempty"`
+}
+
+// SortVersions sorts versions like v1.36.7 from the oldest to the newest.
+func SortVersions(vs []string) {
+	slices.SortStableFunc(vs, func(a, b string) int {
+		return cmp.Compare(versionKey(a), versionKey(b))
 	})
-	return out
+}
+
+// PickVersion is the version of offered that want names: the newest patch of
+// a minor version like v1.36, or an exact version. Without want, or when it
+// isn't offered, it is the newest offered.
+func PickVersion(offered []string, want string) string {
+	best := ""
+	for _, v := range offered {
+		if want != "" && !versionMatches(v, want) {
+			continue
+		}
+		if best == "" || versionKey(v) > versionKey(best) {
+			best = v
+		}
+	}
+	if best == "" && want != "" {
+		return PickVersion(offered, "")
+	}
+	return best
+}
+
+// versionMatches reports whether v, like v1.36.7, is want: the same version,
+// or a patch of a minor version like v1.36.
+func versionMatches(v, want string) bool {
+	return v == want || strings.HasPrefix(v, want+".")
+}
+
+// TalosKubernetes is the range of Kubernetes minor versions a Talos version
+// supports, if Forge knows it.
+func TalosKubernetes(talos string) (lowest, highest int, known bool) {
+	m := versionRe.FindStringSubmatch(talos)
+	if m == nil {
+		return 0, 0, false
+	}
+	minor, _ := strconv.Atoi(m[1])
+	r, ok := talosKubernetes[minor]
+	return r[0], r[1], ok
 }
 
 var patchRe = regexp.MustCompile(`^v?1\.(\d+)\.(\d+)$`)
@@ -149,16 +217,6 @@ func versionKey(v string) int {
 	return minor*10000 + patch
 }
 
-// Version returns the offered version with that name.
-func (k Kubernetes) Version(v string) (KubernetesVersion, bool) {
-	for _, kv := range k.Versions {
-		if kv.Version == v {
-			return kv, true
-		}
-	}
-	return KubernetesVersion{}, false
-}
-
 // talosKubernetes are the Kubernetes minor versions each Talos minor version
 // supports, from Talos' own compatibility checks, like
 // pkg/machinery/compatibility/talos114 for 1.14.
@@ -172,65 +230,67 @@ var talosKubernetes = map[int][2]int{
 
 var versionRe = regexp.MustCompile(`^v?1\.(\d+)\.\d+$`)
 
+var defaultRe = regexp.MustCompile(`^v1\.\d+(\.\d+)?$`)
+
 // checkKubernetesVersions refuses Kubernetes versions the Talos version
 // doesn't support. A Talos version missing from talosKubernetes isn't checked.
-func checkKubernetesVersions(talos string, versions []KubernetesVersion) error {
+func checkKubernetesVersions(talos string, versions []string) error {
 	m := versionRe.FindStringSubmatch(talos)
 	if m == nil {
 		return fmt.Errorf("talos.version %q isn't a version like v1.14.7", talos)
 	}
 	talosMinor, _ := strconv.Atoi(m[1])
 	supported, known := talosKubernetes[talosMinor]
-	for _, kv := range versions {
-		m := versionRe.FindStringSubmatch(kv.Version)
+	for _, v := range versions {
+		m := versionRe.FindStringSubmatch(v)
 		if m == nil {
-			return fmt.Errorf("kubernetes.versions: %q isn't a version like v1.36.7", kv.Version)
+			return fmt.Errorf("kubernetes.versions: %q isn't a version like v1.36.7", v)
 		}
 		minor, _ := strconv.Atoi(m[1])
 		if known && (minor < supported[0] || minor > supported[1]) {
 			return fmt.Errorf("kubernetes.versions: Talos %s supports Kubernetes 1.%d to 1.%d, not %s",
-				talos, supported[0], supported[1], kv.Version)
+				talos, supported[0], supported[1], v)
 		}
 	}
 	return nil
 }
 
-type Cilium struct {
-	ChartRepo    string `json:"chartRepo"`
-	ChartName    string `json:"chartName"`
-	ChartVersion string `json:"chartVersion"`
-	LocalASN     int    `json:"localASN"`
-	Peers        []Peer `json:"peers"`
-	Timers       Timers `json:"timers"`
+// BGP is how the nodes announce the LoadBalancer pools, with Cilium's BGP
+// control plane.
+type BGP struct {
+	// The nodes' ASN.
+	LocalASN int64  `json:"localASN"`
+	Peers    []Peer `json:"peers"`
+	Timers   Timers `json:"timers"`
 }
 
-type CertManager struct {
-	ChartRepo    string `json:"chartRepo"`
-	ChartName    string `json:"chartName"`
-	ChartVersion string `json:"chartVersion"`
+// Charts are the Helm charts of the add-ons. Each shared HelmChartProxy
+// follows its chart, so a new version here upgrades every cluster.
+type Charts struct {
+	Cilium      Chart `json:"cilium"`
+	CertManager Chart `json:"certManager"`
+	// The default Gateway, in every cluster.
+	Gateway Chart `json:"gateway"`
+	// The OIDC discovery add-on, per cluster, see internal/kube/issuer.go.
+	OIDCDiscovery Chart `json:"oidcDiscovery"`
+	// The NetBird proxy operator, with NETBIRD_API_KEY.
+	NetBirdProxyOperator Chart `json:"netbirdProxyOperator"`
 }
 
-// NetBird is the NetBird add-ons, only installed when the API key is set, in
-// the NETBIRD_API_KEY environment variable: the NetBird proxy operator, and
-// NetBird's own Kubernetes operator when Operator.Enabled is set.
+// Chart is a Helm chart in a chart repository.
+type Chart struct {
+	Repo    string `json:"repo"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// NetBird is the NetBird proxy operator's settings. It is only installed when
+// the API key is set, in the NETBIRD_API_KEY environment variable.
 type NetBird struct {
-	// NetBird's Kubernetes operator, from the capi-netbird chart. Off by
-	// default: turning it off uninstalls it from every cluster.
-	Operator     NetBirdOperator `json:"operator"`
-	ChartRepo    string          `json:"chartRepo"`
-	ChartName    string          `json:"chartName"`
-	ChartVersion string          `json:"chartVersion"`
 	// The NetBird management URL. Empty is NetBird Cloud.
 	ManagementURL string `json:"managementURL"`
-	// An existing custom DNS zone in NetBird. When set, and the operator is
-	// enabled, every cluster gets a NetworkRouter that creates its records in
-	// this zone.
-	DNSZone string `json:"dnsZone"`
 	// The access token of a NetBird service user, from NETBIRD_API_KEY.
 	APIKey string `json:"-"`
-	// The NetBird proxy operator, which publishes Services through the NetBird
-	// reverse proxy from ProxyService resources. Installed with NetBird.
-	ProxyOperator Chart `json:"proxyOperator"`
 	// A domain the NetBird reverse proxy serves. The whoami demo suggests
 	// whoami-<cluster>.<proxyDomain>.
 	ProxyDomain string `json:"proxyDomain"`
@@ -244,30 +304,34 @@ func (n NetBird) APIURL() string {
 	return strings.TrimRight(n.ManagementURL, "/")
 }
 
-// Chart is a Helm chart in a chart repository.
-// DNS is the zone Forge answers for: <anything>.<cluster>.<zone> is the
-// address of the cluster's default Gateway. A DNS server forwards the zone to
-// Forge. With no zone, Forge doesn't answer DNS, and the Gateways get no
-// hostname.
+// DNS is the zone the clusters' names are under: <anything>.<cluster>.<zone>
+// is the address of the cluster's default Gateway. With no zone, the Gateways
+// get no hostname. Forge answers DNS for the zone itself, and a DNS server
+// forwards the zone to it, unless Server is false: then the records are made
+// by hand.
 type DNS struct {
 	Zone string `json:"zone"`
+	// Server is whether Forge answers DNS for the zone.
+	Server bool `json:"server"`
 	// Listen is the address the DNS server listens on, UDP and TCP.
 	Listen string `json:"listen"`
 }
 
-// Gateway is the capi-gateway chart, installed in every cluster: a shared
-// Gateway on the first address of the cluster's LoadBalancer pool, serving
-// *.<cluster>.<dns zone>. With a Cloudflare API token, in the
-// CLOUDFLARE_API_TOKEN environment variable, it serves HTTPS with a Let's
-// Encrypt certificate, and redirects HTTP to it.
-type Gateway struct {
-	ChartRepo    string `json:"chartRepo"`
-	ChartName    string `json:"chartName"`
-	ChartVersion string `json:"chartVersion"`
+// DNSServer reports whether Forge answers DNS for the zone.
+func (c Config) DNSServer() bool {
+	return c.DNS.Zone != "" && c.DNS.Server
+}
+
+// ACME is how the default Gateways get their certificates: from an ACME
+// server, Let's Encrypt by default, with a DNS-01 challenge through
+// Cloudflare. Only with a Cloudflare API token, in the CLOUDFLARE_API_TOKEN
+// environment variable: then the Gateways serve HTTPS, and redirect HTTP to
+// it.
+type ACME struct {
 	// The ACME server, like Let's Encrypt's staging server while testing.
-	ACMEServer string `json:"acmeServer"`
+	Server string `json:"server"`
 	// An email for the ACME account. Optional.
-	ACMEEmail string `json:"acmeEmail"`
+	Email string `json:"email"`
 	// From CLOUDFLARE_API_TOKEN: Zone > DNS > Edit and Zone > Zone > Read,
 	// for the DNS zone's domain.
 	CloudflareAPIToken string `json:"-"`
@@ -276,7 +340,7 @@ type Gateway struct {
 // TLS reports whether the Gateways serve HTTPS: they need a hostname, and a
 // token to prove the domain is ours.
 func (c Config) GatewayTLS() bool {
-	return c.DNS.Zone != "" && c.Gateway.CloudflareAPIToken != ""
+	return c.DNS.Zone != "" && c.ACME.CloudflareAPIToken != ""
 }
 
 // OIDCDiscoveryPublic reports whether the OIDC discovery add-on also
@@ -288,25 +352,10 @@ func (c Config) OIDCDiscoveryPublic() bool {
 		(c.DNS.Zone == d || strings.HasSuffix(c.DNS.Zone, "."+d))
 }
 
-type NetBirdOperator struct {
-	Enabled bool `json:"enabled"`
-}
-
-// NetBirdOperator reports whether NetBird's Kubernetes operator is installed.
-func (c Config) NetBirdOperator() bool {
-	return c.NetBird.APIKey != "" && c.NetBird.Operator.Enabled
-}
-
-type Chart struct {
-	ChartRepo    string `json:"chartRepo"`
-	ChartName    string `json:"chartName"`
-	ChartVersion string `json:"chartVersion"`
-}
-
 type Peer struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
-	ASN     int    `json:"asn"`
+	ASN     int64  `json:"asn"`
 }
 
 type Timers struct {
@@ -330,6 +379,9 @@ type WorkerLimits struct {
 	MaxDiskGB    int         `json:"maxDiskGB"`
 }
 
+// kerwoodCharts is the repository of Forge's own charts.
+const kerwoodCharts = "https://kerwood.github.io/helm-charts"
+
 // Default returns the built-in settings, which fit any site. The settings
 // that describe the site are empty, and the config file has to set them, see
 // validate.
@@ -343,58 +395,28 @@ func Default() Config {
 			MemoryAdjustment: 85,
 		},
 		Network: Network{
-			Prefix: 24,
-			Link:   "eth0",
+			Link:     "eth0",
+			SlotSize: 28,
 		},
 		Talos: Talos{
 			Version:     "v1.14.7",
 			InstallDisk: "/dev/sda",
-			CCMManifest: "https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml",
 		},
-		Kubernetes: Kubernetes{
-			Versions: []KubernetesVersion{
-				{Version: "v1.36.7"},
-				{Version: "v1.35.11"},
-				{
-					Version: "v1.37.3",
-					Warning: "Cilium 1.20 doesn't officially support Kubernetes 1.37. The cluster runs, " +
-						"but Cilium hasn't been tested with this version.",
-				},
-			},
+		Kubernetes: Kubernetes{Minors: 3},
+		BGP: BGP{
+			Timers: Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
 		},
-		Cilium: Cilium{
-			ChartRepo:    "https://kerwood.github.io/helm-charts",
-			ChartName:    "capi-cilium",
-			ChartVersion: "1.0.5",
-			Timers:       Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
-		},
-		CertManager: CertManager{
-			ChartRepo:    "https://charts.jetstack.io",
-			ChartName:    "cert-manager",
-			ChartVersion: "v1.21.3",
-		},
-		NetBird: NetBird{
-			ChartRepo:    "https://kerwood.github.io/helm-charts",
-			ChartName:    "capi-netbird",
-			ChartVersion: "1.0.1",
-			ProxyOperator: Chart{
-				ChartRepo:    "https://kerwood.github.io/helm-charts",
-				ChartName:    "netbird-proxy-operator",
-				ChartVersion: "0.1.2",
-			},
+		Charts: Charts{
+			Cilium:               Chart{Repo: kerwoodCharts, Name: "capi-cilium", Version: "1.0.5"},
+			CertManager:          Chart{Repo: "https://charts.jetstack.io", Name: "cert-manager", Version: "v1.21.3"},
+			Gateway:              Chart{Repo: kerwoodCharts, Name: "capi-gateway", Version: "1.0.2"},
+			OIDCDiscovery:        Chart{Repo: kerwoodCharts, Name: "capi-oidc-discovery", Version: "1.0.0"},
+			NetBirdProxyOperator: Chart{Repo: kerwoodCharts, Name: "netbird-proxy-operator", Version: "0.1.2"},
 		},
 		// Not 5353, which is mDNS, open on most desktops.
-		DNS: DNS{Listen: ":8053"},
-		Gateway: Gateway{
-			ChartRepo:    "https://kerwood.github.io/helm-charts",
-			ChartName:    "capi-gateway",
-			ChartVersion: "1.0.2",
-			ACMEServer:   "https://acme-v02.api.letsencrypt.org/directory",
-		},
-		OIDCDiscovery: Chart{
-			ChartRepo:    "https://kerwood.github.io/helm-charts",
-			ChartName:    "capi-oidc-discovery",
-			ChartVersion: "1.0.0",
+		DNS: DNS{Server: true, Listen: ":8053"},
+		ACME: ACME{
+			Server: "https://acme-v02.api.letsencrypt.org/directory",
 		},
 		// 4 GB, the size Talos recommends. With 2 GB the node runs out of memory
 		// while a new cluster comes up, since everything is scheduled on it until
@@ -402,7 +424,7 @@ func Default() Config {
 		ControlPlane: MachineSize{Cores: 2, MemoryMiB: 4096, DiskGB: 10},
 		Workers: WorkerLimits{
 			Default:      MachineSize{Cores: 2, MemoryMiB: 4096, DiskGB: 10},
-			MaxReplicas:  10, // A slot has room for 11 nodes, including the control plane.
+			MaxReplicas:  10, // A /28 slot has room for 11 nodes, including the control plane.
 			MaxCores:     16,
 			MaxMemoryMiB: 65536,
 			MaxDiskGB:    500,
@@ -415,7 +437,7 @@ func Default() Config {
 func Load(path string) (Config, error) {
 	cfg := Default()
 	cfg.NetBird.APIKey = os.Getenv("NETBIRD_API_KEY")
-	cfg.Gateway.CloudflareAPIToken = os.Getenv("CLOUDFLARE_API_TOKEN")
+	cfg.ACME.CloudflareAPIToken = os.Getenv("CLOUDFLARE_API_TOKEN")
 	if path == "" {
 		return cfg, errors.New("config: no config file, start Forge with -config <file>, see config.example.yaml")
 	}
@@ -452,6 +474,8 @@ func (c *Config) derive() {
 	c.DNS.Zone = strings.TrimSuffix(strings.ToLower(c.DNS.Zone), ".")
 }
 
+var schematicRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 var dnsNameRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 
 // validate returns every problem with the settings, so they can be fixed in
@@ -462,13 +486,6 @@ func (c Config) validate() []error {
 	required := func(field, value string) {
 		if strings.TrimSpace(value) == "" {
 			add("%s is required", field)
-		}
-	}
-	ipv4 := func(field, value string) {
-		if value == "" {
-			add("%s is required", field)
-		} else if a, err := netip.ParseAddr(value); err != nil || !a.Is4() {
-			add("%s: %q is not an IPv4 address", field, value)
 		}
 	}
 	dnsName := func(field, value string) {
@@ -499,54 +516,183 @@ func (c Config) validate() []error {
 	}
 	required("proxmox.storage", c.Proxmox.Storage)
 	required("proxmox.bridge", c.Proxmox.Bridge)
-	if c.Proxmox.VLAN < 0 || c.Proxmox.VLAN > 4094 {
-		add("proxmox.vlan must be between 0 (untagged) and 4094")
+	if f := c.Proxmox.Format; !slices.Contains([]string{"raw", "qcow2", "vmdk"}, f) {
+		add("proxmox.format: %q must be raw, qcow2 or vmdk", f)
 	}
+	errs = append(errs, c.Network.validate()...)
 
-	if c.Network.Prefix < 16 || c.Network.Prefix > 27 {
-		add("network.prefix must be between 16 and 27, to hold more than one /28 slot")
+	if c.Talos.Schematic == "" && c.Talos.InstallerImage == "" {
+		add("talos.schematic is required, the Image Factory schematic ID from factory.talos.dev")
+	} else if c.Talos.InstallerImage == "" && !schematicRe.MatchString(c.Talos.Schematic) {
+		add("talos.schematic: %q is not a schematic ID, 64 hex characters", c.Talos.Schematic)
 	}
-	ipv4("network.gateway", c.Network.Gateway)
-	if len(c.Network.DNSServers) == 0 {
-		add("network.dnsServers needs at least one server")
+	if strings.Contains(c.Talos.InstallerImage, "@") || strings.Contains(path.Base(c.Talos.InstallerImage), ":") {
+		add("talos.installerImage: %q must be without a tag, which is the Talos version", c.Talos.InstallerImage)
 	}
-	for i, d := range c.Network.DNSServers {
-		ipv4(fmt.Sprintf("network.dnsServers[%d]", i), d)
-	}
-	required("network.link", c.Network.Link)
-	ipv4("network.loadBalancerBase", c.Network.LoadBalancerBase)
-
-	required("talos.installerImage", c.Talos.InstallerImage)
 	required("talos.installDisk", c.Talos.InstallDisk)
 	httpURL("talos.ccmManifest", c.Talos.CCMManifest)
 
-	if len(c.Kubernetes.Versions) == 0 {
-		add("kubernetes.versions needs at least one version")
-	} else if err := checkKubernetesVersions(c.Talos.Version, c.Kubernetes.Versions); err != nil {
+	if c.Kubernetes.Minors < 1 || c.Kubernetes.Minors > 10 {
+		add("kubernetes.minors must be between 1 and 10")
+	}
+	if err := checkKubernetesVersions(c.Talos.Version, c.Kubernetes.Versions); err != nil {
 		errs = append(errs, err)
 	}
-
-	if c.Cilium.LocalASN <= 0 {
-		add("cilium.localASN is required")
-	}
-	if len(c.Cilium.Peers) == 0 {
-		add("cilium.peers needs at least one BGP peer")
-	}
-	for i, p := range c.Cilium.Peers {
-		required(fmt.Sprintf("cilium.peers[%d].name", i), p.Name)
-		ipv4(fmt.Sprintf("cilium.peers[%d].address", i), p.Address)
-		if p.ASN <= 0 {
-			add("cilium.peers[%d].asn is required", i)
+	if d := c.Kubernetes.Default; d != "" {
+		if !defaultRe.MatchString(d) {
+			add("kubernetes.default: %q isn't a version like v1.36 or v1.36.7", d)
+		} else if len(c.Kubernetes.Versions) > 0 && !slices.ContainsFunc(c.Kubernetes.Versions, func(v string) bool { return versionMatches(v, d) }) {
+			add("kubernetes.default: %s isn't one of kubernetes.versions", d)
 		}
 	}
 
+	errs = append(errs, c.BGP.validate()...)
+	errs = append(errs, c.Charts.validate()...)
+
 	httpURL("netbird.managementURL", c.NetBird.ManagementURL)
-	httpURL("gateway.acmeServer", c.Gateway.ACMEServer)
-	if c.Gateway.CloudflareAPIToken != "" {
+	httpURL("acme.server", c.ACME.Server)
+	if c.ACME.CloudflareAPIToken != "" {
 		if c.DNS.Zone == "" {
 			add("CLOUDFLARE_API_TOKEN is set, but there is no domain or dns.zone to get a certificate for")
 		}
-		required("gateway.acmeServer", c.Gateway.ACMEServer)
+		required("acme.server", c.ACME.Server)
 	}
+	return errs
+}
+
+// validate checks the node network, its slots and the LoadBalancer network.
+func (n Network) validate() []error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if n.VLAN < 0 || n.VLAN > 4094 {
+		add("network.vlan must be between 0 (untagged) and 4094")
+	}
+	if strings.TrimSpace(n.Link) == "" {
+		add("network.link is required")
+	}
+	if len(n.DNSServers) == 0 {
+		add("network.dnsServers needs at least one server")
+	}
+	for i, d := range n.DNSServers {
+		if a, err := netip.ParseAddr(d); err != nil || !a.Is4() {
+			add("network.dnsServers[%d]: %q is not an IPv4 address", i, d)
+		}
+	}
+
+	nodes, err := n.NodePrefix()
+	if n.NodeNetwork == "" {
+		add("network.nodeNetwork is required, like 10.5.30.0/24")
+	} else if err != nil {
+		errs = append(errs, err)
+	}
+	if n.SlotSize < 22 || n.SlotSize > 29 {
+		add("network.slotSize must be between 22 and 29, a /29 has room for 3 nodes")
+	} else if err == nil && n.Slots() < 2 {
+		add("network.slotSize: a /%d node network has no room for /%d slots besides slot 0", nodes.Bits(), n.SlotSize)
+	}
+
+	gw, gwErr := netip.ParseAddr(n.Gateway)
+	switch {
+	case n.Gateway == "":
+		add("network.gateway is required")
+	case gwErr != nil || !gw.Is4():
+		add("network.gateway: %q is not an IPv4 address", n.Gateway)
+	case err == nil && !nodes.Contains(gw):
+		add("network.gateway: %s is outside the node network %s", gw, nodes)
+	case err == nil && n.SlotSize >= 22 && n.SlotSize <= 29 && !netip.PrefixFrom(nodes.Addr(), n.SlotSize).Contains(gw):
+		add("network.gateway: %s must be in slot 0, %s, since the other slots are for clusters", gw, netip.PrefixFrom(nodes.Addr(), n.SlotSize))
+	}
+
+	lb, lbErr := n.LoadBalancerPrefix()
+	switch {
+	case n.LoadBalancerNetwork == "":
+		add("network.loadBalancerNetwork is required, like 10.0.96.0/20")
+	case lbErr != nil:
+		errs = append(errs, lbErr)
+	case lb.Bits() > 24:
+		add("network.loadBalancerNetwork: %s is smaller than the /24 each cluster gets", lb)
+	case err == nil && lb.Overlaps(nodes):
+		add("network.loadBalancerNetwork: %s overlaps the node network %s", lb, nodes)
+	case n.Slots() > 0 && 1<<(24-lb.Bits()) < n.Slots():
+		add("network.loadBalancerNetwork: %s has %d /24s, but the node network has %d slots, slot 0 included. Use a /%d or larger.",
+			lb, 1<<(24-lb.Bits()), n.Slots(), 24-bitsFor(n.Slots()))
+	}
+	return errs
+}
+
+// bitsFor is the number of bits that count to n.
+func bitsFor(n int) int {
+	b := 0
+	for 1<<b < n {
+		b++
+	}
+	return b
+}
+
+// maxASN is the largest ASN a peer can have: 4294967295 is reserved.
+const maxASN = 4294967294
+
+func validASN(field string, asn int64) error {
+	switch {
+	case asn == 0:
+		return fmt.Errorf("%s is required", field)
+	case asn < 1 || asn > maxASN:
+		return fmt.Errorf("%s: %d is not an ASN, 1 to %d", field, asn, int64(maxASN))
+	}
+	return nil
+}
+
+// validate checks the BGP settings: an ASN, and peers with unique names and
+// addresses.
+func (b BGP) validate() []error {
+	var errs []error
+	if err := validASN("bgp.localASN", b.LocalASN); err != nil {
+		errs = append(errs, err)
+	}
+	if len(b.Peers) == 0 {
+		errs = append(errs, fmt.Errorf("bgp.peers needs at least one BGP peer"))
+	}
+	names, addrs := map[string]int{}, map[string]int{}
+	for i, p := range b.Peers {
+		field := fmt.Sprintf("bgp.peers[%d]", i)
+		if strings.TrimSpace(p.Name) == "" {
+			errs = append(errs, fmt.Errorf("%s.name is required", field))
+		} else if j, ok := names[p.Name]; ok {
+			errs = append(errs, fmt.Errorf("%s.name: %q is also bgp.peers[%d]'s name", field, p.Name, j))
+		} else {
+			names[p.Name] = i
+		}
+		if a, err := netip.ParseAddr(p.Address); err != nil || !a.Is4() {
+			errs = append(errs, fmt.Errorf("%s.address: %q is not an IPv4 address", field, p.Address))
+		} else if j, ok := addrs[a.String()]; ok {
+			errs = append(errs, fmt.Errorf("%s.address: %s is also bgp.peers[%d]'s address", field, a, j))
+		} else {
+			addrs[a.String()] = i
+		}
+		if err := validASN(field+".asn", p.ASN); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}
+
+// validate checks that every chart has a repository, a name and a version.
+func (c Charts) validate() []error {
+	var errs []error
+	for field, ch := range map[string]Chart{
+		"cilium": c.Cilium, "certManager": c.CertManager, "gateway": c.Gateway,
+		"oidcDiscovery": c.OIDCDiscovery, "netbirdProxyOperator": c.NetBirdProxyOperator,
+	} {
+		if u, err := url.Parse(ch.Repo); err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "oci") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("charts.%s.repo: %q is not a chart repository URL", field, ch.Repo))
+		}
+		if strings.TrimSpace(ch.Name) == "" {
+			errs = append(errs, fmt.Errorf("charts.%s.name is required", field))
+		}
+		if strings.TrimSpace(ch.Version) == "" {
+			errs = append(errs, fmt.Errorf("charts.%s.version is required", field))
+		}
+	}
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	return errs
 }

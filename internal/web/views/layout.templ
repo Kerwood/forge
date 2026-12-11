@@ -52,13 +52,11 @@ templ Layout(title string) {
 			<main class="mx-auto w-full max-w-7xl flex-1 px-6 py-10">
 				{ children... }
 			</main>
-			if footer := site(ctx).Footer; footer != "" {
-				<footer class="border-t border-border">
-					<div class="mx-auto max-w-7xl px-6 py-4 text-xs text-muted-foreground">
-						{ footer }
-					</div>
-				</footer>
-			}
+			<footer class="border-t border-border">
+				<div class="mx-auto max-w-7xl px-6 py-4 text-xs text-muted-foreground">
+					{ "Patrick Kerwood @ Powered by a bunch of small penguins." }
+				</div>
+			</footer>
 		</body>
 	</html>
 }

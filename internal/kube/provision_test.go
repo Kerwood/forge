@@ -29,7 +29,7 @@ func homelab1Form(field string) string {
 // which are known to work. Strategic patches are compared without comments.
 func TestRenderMatchesHomelab1(t *testing.T) {
 	cfg := testConfig(t)
-	p, errs := ParseForm(cfg, homelab1Form)
+	p, errs := ParseForm(cfg, testVersions, homelab1Form)
 	if len(errs) > 0 {
 		t.Fatalf("form errors: %v", errs)
 	}
@@ -56,7 +56,7 @@ func TestRenderAddons(t *testing.T) {
 // into every cluster.
 func TestRenderAddonsGatewayTLS(t *testing.T) {
 	cfg := testConfig(t)
-	cfg.Gateway.CloudflareAPIToken = `cf_token"with: yaml`
+	cfg.ACME.CloudflareAPIToken = `cf_token"with: yaml`
 	objs, err := RenderAddons(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -82,34 +82,9 @@ func TestRenderAddonsGatewayTLS(t *testing.T) {
 	}
 }
 
-// NetBird's own operator is off by default: only the proxy operator and the
-// key it reads are installed.
-func TestRenderAddonsNetBirdWithoutOperator(t *testing.T) {
-	cfg := testConfig(t)
-	cfg.NetBird.APIKey = "nbp_key"
-	objs, err := RenderAddons(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]bool{}
-	for _, u := range objs {
-		got[u.GetKind()+"/"+u.GetName()] = true
-	}
-	for _, want := range []string{"Secret/netbird-api-key", "ClusterResourceSet/netbird", "HelmChartProxy/netbird-proxy-operator"} {
-		if !got[want] {
-			t.Errorf("want %s", want)
-		}
-	}
-	if got["HelmChartProxy/netbird"] {
-		t.Error("want no HelmChartProxy for NetBird's operator")
-	}
-}
-
 func TestRenderAddonsNetBird(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.NetBird.APIKey = `nbp_key"with: yaml`
-	cfg.NetBird.Operator.Enabled = true
-	cfg.NetBird.DNSZone = "k8s.example.internal"
 	objs, err := RenderAddons(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +202,7 @@ func TestParseFormErrors(t *testing.T) {
 				}
 				return homelab1Form(f)
 			}
-			_, errs := ParseForm(testConfig(t), get)
+			_, errs := ParseForm(testConfig(t), testVersions, get)
 			if errs[tc.wantErr] == "" {
 				t.Errorf("want an error on %s, got %v", tc.wantErr, errs)
 			}
@@ -247,9 +222,9 @@ func TestSlots(t *testing.T) {
 		slot                                 Slot
 		block, vip, start, end, loadBalancer string
 	}{
-		{slots[0], "10.5.30.16/28", "10.5.30.17", "10.5.30.18", "10.5.30.30", "10.0.100.0/24"},
-		{slots[1], "10.5.30.32/28", "10.5.30.33", "10.5.30.34", "10.5.30.46", "10.0.101.0/24"},
-		{slots[14], "10.5.30.240/28", "10.5.30.241", "10.5.30.242", "10.5.30.254", "10.0.114.0/24"},
+		{slots[0], "10.5.30.16/28", "10.5.30.17", "10.5.30.18", "10.5.30.30", "10.0.97.0/24"},
+		{slots[1], "10.5.30.32/28", "10.5.30.33", "10.5.30.34", "10.5.30.46", "10.0.98.0/24"},
+		{slots[14], "10.5.30.240/28", "10.5.30.241", "10.5.30.242", "10.5.30.254", "10.0.111.0/24"},
 	}
 	for _, c := range cases {
 		got := []string{c.slot.Block.String(), c.slot.VIP.String(), c.slot.NodeIPStart.String(), c.slot.NodeIPEnd.String(), c.slot.LoadBalancer.String()}

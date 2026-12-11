@@ -11,12 +11,13 @@ import templruntime "github.com/a-h/templ/runtime"
 
 import (
 	"fmt"
-	"net/netip"
 	"strconv"
+	"strings"
 
 	"github.com/kerwood/forge/components/card"
 	"github.com/kerwood/forge/components/icon"
 	"github.com/kerwood/forge/internal/config"
+	"github.com/kerwood/forge/internal/kube"
 )
 
 // SettingsData is the settings Forge runs with: the config file on top of
@@ -26,6 +27,8 @@ type SettingsData struct {
 	// YAML is the whole config, without secrets, which aren't in it.
 	YAML  string
 	Slots int
+	// KubernetesVersions are the versions the create form offers.
+	KubernetesVersions []string
 }
 
 type secret struct {
@@ -36,7 +39,7 @@ type secret struct {
 func secrets(c config.Config) []secret {
 	return []secret{
 		{"NETBIRD_API_KEY", "Installs the NetBird add-ons in every cluster.", c.NetBird.APIKey != ""},
-		{"CLOUDFLARE_API_TOKEN", "HTTPS on the default Gateways, with Let's Encrypt certificates.", c.Gateway.CloudflareAPIToken != ""},
+		{"CLOUDFLARE_API_TOKEN", "HTTPS on the default Gateways, with Let's Encrypt certificates.", c.ACME.CloudflareAPIToken != ""},
 	}
 }
 
@@ -55,6 +58,9 @@ func dnsSubs(c config.Config) []string {
 	if c.DNS.Zone == "" {
 		return []string{"No DNS, and the Gateways have no hostname. Set domain or dns.zone."}
 	}
+	if !c.DNS.Server {
+		return []string{"Forge doesn't answer DNS: each cluster needs a record *.<cluster>." + c.DNS.Zone + " for its Gateway IP, shown on its page."}
+	}
 	return []string{"Forge answers *.<cluster>." + c.DNS.Zone + " on " + c.DNS.Listen + "."}
 }
 
@@ -68,7 +74,7 @@ func tlsValue(c config.Config) string {
 func tlsSubs(c config.Config) []string {
 	switch {
 	case c.GatewayTLS():
-		return []string{"Let's Encrypt via Cloudflare DNS-01.", c.Gateway.ACMEServer}
+		return []string{"Let's Encrypt via Cloudflare DNS-01.", c.ACME.Server}
 	case c.DNS.Zone == "":
 		return []string{"Needs a DNS zone."}
 	default:
@@ -100,29 +106,32 @@ func netbirdSubs(c config.Config) []string {
 
 // networkValue is the node network, like 10.5.30.0/24.
 func networkValue(c config.Config) string {
-	p, err := netip.ParsePrefix(fmt.Sprintf("%s/%d", c.Network.Gateway, c.Network.Prefix))
-	if err != nil {
-		return c.Network.Gateway
-	}
-	return p.Masked().String()
+	return c.Network.NodeNetwork
 }
 
 func networkSubs(d SettingsData) []string {
 	c := d.Config
 	vlan := "untagged"
-	if c.Proxmox.VLAN != 0 {
-		vlan = "VLAN " + strconv.Itoa(c.Proxmox.VLAN)
+	if c.Network.VLAN != 0 {
+		vlan = "VLAN " + strconv.Itoa(c.Network.VLAN)
 	}
 	return []string{
-		fmt.Sprintf("%d cluster slots, %s", d.Slots, vlan),
-		"LoadBalancer pools from " + c.Network.LoadBalancerBase + "/24",
+		fmt.Sprintf("%d slots of /%d, up to %d nodes each", d.Slots, c.Network.SlotSize, kube.MaxNodesPerSlot(c)),
+		"Gateway " + c.Network.Gateway + ", " + vlan,
+		"LoadBalancer pools " + c.Network.LoadBalancerNetwork + ", a /24 per cluster. The router must accept routes in it.",
 	}
 }
 
-func proxmoxSubs(c config.Config) []string {
+func proxmoxSubs(d SettingsData) []string {
+	c := d.Config
+	k8s := "Kubernetes versions not looked up yet"
+	if len(d.KubernetesVersions) > 0 {
+		k8s = "Kubernetes " + strings.Join(d.KubernetesVersions, ", ")
+	}
 	return []string{
 		fmt.Sprintf("Template %d on %s", c.Proxmox.TemplateID, c.Proxmox.SourceNode),
 		"Talos " + c.Talos.Version,
+		k8s,
 	}
 }
 
@@ -179,7 +188,7 @@ func SettingsPage(d SettingsData) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = settingTile(icon.Server(icon.Props{Size: 16}), "Proxmox", d.Config.Proxmox.SourceNode, proxmoxSubs(d.Config)).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = settingTile(icon.Server(icon.Props{Size: 16}), "Proxmox", d.Config.Proxmox.SourceNode, proxmoxSubs(d)).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -227,7 +236,7 @@ func SettingsPage(d SettingsData) templ.Component {
 						var templ_7745c5c3_Var5 string
 						templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(s.Env)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 139, Col: 49}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 148, Col: 49}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 						if templ_7745c5c3_Err != nil {
@@ -240,7 +249,7 @@ func SettingsPage(d SettingsData) templ.Component {
 						var templ_7745c5c3_Var6 string
 						templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(s.Use)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 140, Col: 59}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 149, Col: 59}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 						if templ_7745c5c3_Err != nil {
@@ -361,7 +370,7 @@ func SettingsPage(d SettingsData) templ.Component {
 			var templ_7745c5c3_Var11 string
 			templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(d.YAML)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 154, Col: 111}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 163, Col: 111}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 			if templ_7745c5c3_Err != nil {
@@ -445,7 +454,7 @@ func settingTile(ic templ.Component, title, value string, subs []string) templ.C
 					var templ_7745c5c3_Var16 string
 					templ_7745c5c3_Var16, templ_7745c5c3_Err = templ.JoinStringErrs(title)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 163, Col: 11}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 172, Col: 11}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var16))
 					if templ_7745c5c3_Err != nil {
@@ -482,7 +491,7 @@ func settingTile(ic templ.Component, title, value string, subs []string) templ.C
 				var templ_7745c5c3_Var18 string
 				templ_7745c5c3_Var18, templ_7745c5c3_Err = templ.JoinStringErrs(value)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 167, Col: 85}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 176, Col: 85}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var18))
 				if templ_7745c5c3_Err != nil {
@@ -536,7 +545,7 @@ func settingTile(ic templ.Component, title, value string, subs []string) templ.C
 					var templ_7745c5c3_Var21 string
 					templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(sub)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 169, Col: 105}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 178, Col: 105}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 					if templ_7745c5c3_Err != nil {

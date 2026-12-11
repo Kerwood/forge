@@ -60,7 +60,7 @@ spec:
     hubbleUI:
       httpRoute:
         enabled: true
-        hostname: hubble.{{ .Cluster.metadata.name }}.k8s.tunnelr.net
+        hostname: hubble.{{ .Cluster.metadata.name }}.k8s.example.org
         gateway:
           name: default
           namespace: gateway

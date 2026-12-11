@@ -23,9 +23,10 @@ Kubernetes API ──watch──► informers ──► broker ──► GET /ev
 - **Creating a cluster** claims a slot (see below), and applies the resources from
   `internal/kube/templates/cluster.yaml.tmpl` with server-side apply: `Cluster`, `ProxmoxCluster`,
   `TalosControlPlane`, two `ProxmoxMachineTemplate`s, `TalosConfigTemplate` and `MachineDeployment`.
-- **Cilium** is installed by one shared `HelmChartProxy` with the `capi-cilium` chart, which the console
-  applies at startup from `internal/kube/templates/helmchartproxy.yaml.tmpl`. It reads each cluster's
-  LoadBalancer pool from the `forge/lb-cidr` annotation on the `Cluster`.
+- **Add-ons** (Cilium, cert-manager, the default Gateway, OIDC discovery and the NetBird proxy operator)
+  are shared `HelmChartProxies`, which the console applies at startup from
+  `internal/kube/templates/addons.yaml.tmpl`, with the charts in the config's `charts` section. They read
+  each cluster's own values, like its LoadBalancer pool, from annotations on the `Cluster`.
 - **Deleting a cluster** deletes the `Cluster`. CAPI deletes the machines and VMs, and Kubernetes deletes
   the slot claim once the `Cluster` is gone.
 - **Downloads** of the kubeconfig and talosconfig come from the `<cluster>-kubeconfig` and
@@ -38,31 +39,39 @@ Forge lists every missing or invalid setting at startup. Secrets are only read f
 `NETBIRD_API_KEY` and `CLOUDFLARE_API_TOKEN`. The Settings page (the cog in the header) shows the
 settings Forge runs with. The form only asks for the name, Kubernetes version and sizes.
 
+The Kubernetes versions the form offers are looked up in Talos' kubelet images
+(`ghcr.io/siderolabs/kubelet`) at startup and every hour: the newest patch of the newest few minor
+versions the Talos version supports. `kubernetes.versions` in the config is a fixed list instead.
+
 ## Slots
 
-The node network (`10.5.30.0/24`) is split into /28 slots, one per cluster. Slot 0 is reserved for the
-gateway and other hosts, which leaves 15 slots.
+The node network (`network.nodeNetwork`, `10.5.30.0/24` in the example) is split into slots of
+`network.slotSize`, one per cluster. Slot 0 is kept for the gateway and other hosts. With /28 slots in a
+/24 that leaves 15 slots. Slot n gets the nth /24 of `network.loadBalancerNetwork` (`10.0.96.0/20`) as its
+LoadBalancer pool.
 
-| Slot | Block          | API VIP     | Node IPs          | LoadBalancer pool |
-|------|----------------|-------------|-------------------|-------------------|
-| 1    | 10.5.30.16/28  | 10.5.30.17  | 10.5.30.18 - .30  | 10.0.100.0/24     |
-| 2    | 10.5.30.32/28  | 10.5.30.33  | 10.5.30.34 - .46  | 10.0.101.0/24     |
-| ...  |                |             |                   |                   |
-| 15   | 10.5.30.240/28 | 10.5.30.241 | 10.5.30.242 - .254 | 10.0.114.0/24    |
+| Slot | Block          | API VIP     | Node IPs           | LoadBalancer pool |
+|------|----------------|-------------|--------------------|-------------------|
+| 1    | 10.5.30.16/28  | 10.5.30.17  | 10.5.30.18 - .30   | 10.0.97.0/24      |
+| 2    | 10.5.30.32/28  | 10.5.30.33  | 10.5.30.34 - .46   | 10.0.98.0/24      |
+| ...  |                |             |                    |                   |
+| 15   | 10.5.30.240/28 | 10.5.30.241 | 10.5.30.242 - .254 | 10.0.111.0/24     |
 
-A cluster has at most 11 nodes, control plane included, since 2 of the 13 node IPs are kept free for
-rolling updates.
+Two node IPs of a slot are kept free for rolling updates, so a /28 slot holds a cluster of at most 11
+nodes, control plane included, and a /27 at most 27.
 
-A slot is claimed with a ConfigMap called `slot-<n>` in the `clusters` namespace. Creating it fails if it
-exists, so two clusters never get the same slot. The `Cluster` owns the claim, so Kubernetes frees the
-slot when the `Cluster` is deleted. The `Cluster` also has the slot in the `forge/slot` label.
+A slot is claimed with a ConfigMap called `slot-<n>` in the `clusters` namespace, which records the
+slot's block and pool. Creating it fails if it exists, so two clusters never get the same slot. The
+`Cluster` owns the claim, so Kubernetes frees the slot when the `Cluster` is deleted. The `Cluster` also
+has the slot in the `forge/slot` label. A cluster keeps its addresses when the settings change: a slot
+that overlaps an existing cluster's block or pool is skipped.
 
-The router must accept the LoadBalancer pools of every slot from the cluster nodes, for example on
+The router must accept routes in the LoadBalancer network from the cluster nodes, for example on
 RouterOS:
 
 ```
 /routing/filter/rule
-add chain=talos-in rule="if (dst in 10.0.96.0/19 && dst-len == 32) { accept }"
+add chain=talos-in rule="if (dst in 10.0.96.0/20 && dst-len == 32) { accept }"
 ```
 
 ## Development
@@ -107,7 +116,7 @@ kubectl -n forge port-forward svc/forge 8080:80
 ```
 
 The console has no login. Keep it off the internet, or put an authenticating proxy in front of it.
-Its ServiceAccount can read every Secret in the management cluster, since Kubernetes RBAC can't limit
-access to the kubeconfig and talosconfig Secrets by name pattern.
+Its ServiceAccount can read every Secret in the `clusters` namespace, which holds each cluster's
+kubeconfig, talosconfig and CAs, since Kubernetes RBAC can't limit access to Secrets by name pattern.
 
 If an ingress or proxy sits in front of it, it must not buffer responses, or the event stream stalls.

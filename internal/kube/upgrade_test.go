@@ -2,25 +2,11 @@ package kube
 
 import (
 	"testing"
-
-	"github.com/kerwood/forge/internal/config"
 )
 
-func versions(vs ...string) []config.KubernetesVersion {
-	var out []config.KubernetesVersion
-	for _, v := range vs {
-		out = append(out, config.KubernetesVersion{Version: v})
-	}
-	return out
-}
+func versions(vs ...string) []string { return vs }
 
-func names(vs []config.KubernetesVersion) []string {
-	var out []string
-	for _, v := range vs {
-		out = append(out, v.Version)
-	}
-	return out
-}
+func names(vs []string) []string { return vs }
 
 func TestUpgradeTargets(t *testing.T) {
 	offered := versions("v1.36.7", "v1.35.11", "v1.37.3", "v1.35.9", "v1.36.2")

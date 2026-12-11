@@ -11,20 +11,24 @@ const upgradeDialogID = "upgrade-dialog"
 
 // upgradeHint says why the Upgrade button is disabled.
 func upgradeHint(c *kube.ClusterView) string {
-	switch {
-	case !c.CanScale:
+	if !c.CanScale {
 		return c.ScaleHint
-	case len(c.UpgradeTargets) == 0:
-		return "Already on the newest version Forge offers for this cluster."
-	default:
-		return ""
 	}
+	return ""
+}
+
+// upgradeShown reports whether the cluster has the Upgrade button: not when
+// it is on the newest version offered, unless an upgrade is running.
+func upgradeShown(c *kube.ClusterView) bool {
+	return len(c.UpgradeTargets) > 0 || c.UpgradingTo != ""
 }
 
 // UpgradeAction opens the upgrade dialog.
 templ UpgradeAction(name string, c *kube.ClusterView) {
-	@toolbarButton(upgradeHint(c), upgradeHint(c) != "", upgradeDialogTrigger(name), icon.CircleArrowUp(iconStart())) {
-		Upgrade
+	if upgradeShown(c) {
+		@toolbarButton(upgradeHint(c), upgradeHint(c) != "", upgradeDialogTrigger(name), icon.CircleArrowUp(iconStart())) {
+			Upgrade
+		}
 	}
 }
 
@@ -73,15 +77,12 @@ templ UpgradeDialogBody(name string, c *kube.ClusterView) {
 				<input
 					type="radio"
 					name="version"
-					value={ v.Version }
+					value={ v }
 					class="mt-0.5 size-4 accent-primary"
 					checked?={ i == len(c.UpgradeTargets)-1 }
 				/>
 				<span class="grid gap-0.5">
-					<span class="text-sm font-medium">{ v.Version }</span>
-					if v.Warning != "" {
-						<span class={ "rounded-md border px-2 py-1 text-xs " + tone("warn") }>{ v.Warning }</span>
-					}
+					<span class="text-sm font-medium">{ v }</span>
 				</span>
 			</label>
 		}

@@ -18,5 +18,5 @@ spec:
     install:
       createNamespace: true
   valuesTemplate: |
-    managementURL: https://netbird.kerwood.dk
+    managementURL: https://netbird.example.org
     clusterName: {{ .Cluster.metadata.name }}

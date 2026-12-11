@@ -53,9 +53,9 @@ spec:
           apiVersion: v1alpha1
           kind: KubeServiceAccountConfig
           issuer:
-            issuerURL: https://oidc.homelab-1.k8s.tunnelr.net
+            issuerURL: https://oidc.homelab-1.k8s.example.org
           ---
           apiVersion: v1alpha1
           kind: KubeAPIServerConfig
           extraArgs:
-            service-account-jwks-uri: https://oidc.homelab-1.k8s.tunnelr.net/openid/v1/jwks
+            service-account-jwks-uri: https://oidc.homelab-1.k8s.example.org/openid/v1/jwks

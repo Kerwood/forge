@@ -15,6 +15,11 @@ func testConfig(t *testing.T) config.Config {
 		t.Fatal(err)
 	}
 	cfg.NetBird.APIKey = ""
-	cfg.Gateway.CloudflareAPIToken = ""
+	cfg.ACME.CloudflareAPIToken = ""
+	// What ResolveCCMManifest finds at startup, without the network.
+	cfg.Talos.CCMManifest = "https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml"
 	return cfg
 }
+
+// testVersions are the Kubernetes versions the create form offers in tests.
+var testVersions = []string{"v1.35.11", "v1.36.7", "v1.37.3"}

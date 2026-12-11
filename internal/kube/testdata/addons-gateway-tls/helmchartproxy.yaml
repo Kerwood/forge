@@ -21,7 +21,7 @@ spec:
     gateway:
       name: default
       address: {{ index .Cluster.metadata.annotations "forge/gateway-ip" }}
-      hostname: "*.{{ .Cluster.metadata.name }}.k8s.tunnelr.net"
+      hostname: "*.{{ .Cluster.metadata.name }}.k8s.example.org"
     tls:
       enabled: true
       server: https://acme-v02.api.letsencrypt.org/directory

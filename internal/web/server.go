@@ -52,7 +52,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("GET /clusters/new", s.newCluster)
 	mux.HandleFunc("GET /clusters/new/workers", s.workersField)
-	mux.HandleFunc("GET /clusters/new/version-warning", s.versionWarning)
 	mux.HandleFunc("POST /clusters", s.createCluster)
 	mux.HandleFunc("GET /clusters/{name}", s.showCluster)
 	mux.HandleFunc("POST /clusters/{name}/delete", s.deleteCluster)
@@ -114,7 +113,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, r, views.SettingsPage(views.SettingsData{Config: s.config, YAML: string(text), Slots: len(slots)}))
+	s.render(w, r, views.SettingsPage(views.SettingsData{Config: s.config, YAML: string(text), Slots: len(slots), KubernetesVersions: s.kube.KubernetesVersions()}))
 }
 
 func (s *Server) newCluster(w http.ResponseWriter, r *http.Request) {
@@ -125,10 +124,11 @@ func (s *Server) newCluster(w http.ResponseWriter, r *http.Request) {
 	}
 	d := s.config.Workers.Default
 	s.render(w, r, views.NewClusterPage(views.FormData{
-		Config: s.config,
-		Usage:  usage,
+		Config:   s.config,
+		Usage:    usage,
+		Versions: s.kube.KubernetesVersions(),
 		Values: map[string]string{
-			"kubernetesVersion":    s.config.Kubernetes.Versions[0].Version,
+			"kubernetesVersion":    s.kube.DefaultKubernetesVersion(),
 			"controlPlaneReplicas": "1",
 			"workers":              "2",
 			"workerCores":          strconv.Itoa(d.Cores),
@@ -140,11 +140,6 @@ func (s *Server) newCluster(w http.ResponseWriter, r *http.Request) {
 
 // workersField re-renders the workers input with the limit for the chosen
 // number of control plane nodes, and lowers the value if it is above it.
-// versionWarning is the warning of the picked Kubernetes version, if it has one.
-func (s *Server) versionWarning(w http.ResponseWriter, r *http.Request) {
-	v, _ := s.config.Kubernetes.Version(r.URL.Query().Get("kubernetesVersion"))
-	s.render(w, r, views.VersionWarning(v.Warning))
-}
 
 func (s *Server) workersField(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -174,10 +169,10 @@ func (s *Server) createCluster(w http.ResponseWriter, r *http.Request) {
 	for k := range r.PostForm {
 		values[k] = r.PostForm.Get(k)
 	}
-	form := views.FormData{Config: s.config, Values: values}
+	form := views.FormData{Config: s.config, Values: values, Versions: s.kube.KubernetesVersions()}
 	form.Usage, _ = s.kube.SlotUsage(r.Context())
 
-	p, errs := kube.ParseForm(s.config, r.PostForm.Get)
+	p, errs := kube.ParseForm(s.config, form.Versions, r.PostForm.Get)
 	if len(errs) > 0 {
 		form.Errors = errs
 		s.render(w, r, views.NewClusterForm(form))
@@ -570,8 +565,7 @@ func writeEvent(ctx context.Context, w http.ResponseWriter, f http.Flusher, even
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, c templ.Component) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	ctx := views.WithSite(r.Context(), views.Site{Footer: s.config.UI.Footer})
-	if err := c.Render(ctx, w); err != nil {
+	if err := c.Render(r.Context(), w); err != nil {
 		s.log.Error(err, "rendering")
 	}
 }

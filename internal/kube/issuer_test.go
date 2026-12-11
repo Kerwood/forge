@@ -21,7 +21,7 @@ func TestServiceAccountIssuer(t *testing.T) {
 func TestRenderWithoutZoneKeepsDefaultIssuer(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.DNS.Zone = ""
-	p, errs := ParseForm(cfg, homelab1Form)
+	p, errs := ParseForm(cfg, testVersions, homelab1Form)
 	if len(errs) > 0 {
 		t.Fatalf("form errors: %v", errs)
 	}
@@ -85,7 +85,7 @@ func TestRenderAddonsOIDCDiscovery(t *testing.T) {
 func TestOIDCDiscoveryForm(t *testing.T) {
 	cfg := testConfig(t)
 	form := func(oidc string) (Params, FormErrors) {
-		return ParseForm(cfg, func(k string) string {
+		return ParseForm(cfg, testVersions, func(k string) string {
 			if k == "oidcDiscovery" {
 				return oidc
 			}

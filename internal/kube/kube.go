@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -54,6 +55,8 @@ type Kube struct {
 	ciliumRestarts ciliumRestarts
 	// addonReadiness notices add-ons becoming Ready, see nudge.go.
 	addonReadiness addonReadiness
+	// versions are the Kubernetes versions offered, see k8sversions.go.
+	versions k8sVersions
 }
 
 func New(cfg *rest.Config, conf config.Config, b *broker.Broker, log logr.Logger) (*Kube, error) {
@@ -88,6 +91,10 @@ func New(cfg *rest.Config, conf config.Config, b *broker.Broker, log logr.Logger
 // Start registers the informers and runs the cache until ctx is done. It
 // returns once the cache is synced, so the pages never render half a state.
 func (k *Kube) Start(ctx context.Context) error {
+	if err := k.checkNamespace(ctx); err != nil {
+		return err
+	}
+	k.startVersions(ctx)
 	// Before anything reads the labels and annotations, see migrate.go.
 	if err := k.migrateLegacyKeys(ctx); err != nil {
 		return fmt.Errorf("migrating capi-console keys: %w", err)
@@ -247,4 +254,18 @@ func newList(gvk schema.GroupVersionKind) *unstructured.UnstructuredList {
 	l := &unstructured.UnstructuredList{}
 	l.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
 	return l
+}
+
+// checkNamespace makes sure the clusters namespace exists, since Forge can't
+// create it: its Role only gives it rights inside it. In a cluster that Role
+// can't read the Namespace either, so a refusal is taken as "can't tell".
+func (k *Kube) checkNamespace(ctx context.Context) error {
+	err := k.client.Get(ctx, client.ObjectKey{Name: k.config.Namespace}, &corev1.Namespace{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return fmt.Errorf("the namespace %q doesn't exist: create it first, Forge only has rights inside it (namespace in the config)", k.config.Namespace)
+	case err != nil && !apierrors.IsForbidden(err):
+		return fmt.Errorf("checking the namespace %q: %w", k.config.Namespace, err)
+	}
+	return nil
 }

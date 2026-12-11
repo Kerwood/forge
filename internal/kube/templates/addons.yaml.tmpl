@@ -13,11 +13,11 @@ spec:
   clusterSelector:
     matchLabels:
       cni: cilium
-  repoURL: [[ .Cilium.ChartRepo ]]
-  chartName: [[ .Cilium.ChartName ]]
+  repoURL: [[ .Charts.Cilium.Repo ]]
+  chartName: [[ .Charts.Cilium.Name ]]
   releaseName: cilium
   namespace: kube-system
-  version: [[ .Cilium.ChartVersion ]]
+  version: [[ .Charts.Cilium.Version ]]
   options:
     wait: true
     timeout: 10m
@@ -38,17 +38,17 @@ spec:
             io.kubernetes.service.namespace: [[ gatewayNamespace ]]
             io.kubernetes.service.name: cilium-gateway-[[ gatewayName ]]
     bgp:
-      localASN: [[ .Cilium.LocalASN ]]
+      localASN: [[ .BGP.LocalASN ]]
       peers:
-        [[- range .Cilium.Peers ]]
+        [[- range .BGP.Peers ]]
         - name: [[ .Name ]]
           address: [[ .Address ]]
           asn: [[ .ASN ]]
         [[- end ]]
       timers:
-        connectRetryTimeSeconds: [[ .Cilium.Timers.ConnectRetryTimeSeconds ]]
-        holdTimeSeconds: [[ .Cilium.Timers.HoldTimeSeconds ]]
-        keepAliveTimeSeconds: [[ .Cilium.Timers.KeepAliveTimeSeconds ]]
+        connectRetryTimeSeconds: [[ .BGP.Timers.ConnectRetryTimeSeconds ]]
+        holdTimeSeconds: [[ .BGP.Timers.HoldTimeSeconds ]]
+        keepAliveTimeSeconds: [[ .BGP.Timers.KeepAliveTimeSeconds ]]
     # Hubble's relay and UI, turned on per cluster with the forge/hubble
     # annotation, from the Cilium tile. The UI is served on the default
     # Gateway.
@@ -80,11 +80,11 @@ spec:
     matchExpressions:
       - key: forge/slot
         operator: Exists
-  repoURL: [[ .CertManager.ChartRepo ]]
-  chartName: [[ .CertManager.ChartName ]]
+  repoURL: [[ .Charts.CertManager.Repo ]]
+  chartName: [[ .Charts.CertManager.Name ]]
   releaseName: cert-manager
   namespace: cert-manager
-  version: [[ .CertManager.ChartVersion ]]
+  version: [[ .Charts.CertManager.Version ]]
   options:
     # The startupapicheck hook only finishes once the pods run, which needs
     # Cilium, so the install can take a few minutes on a new cluster.
@@ -113,11 +113,11 @@ spec:
     matchExpressions:
       - key: forge/slot
         operator: Exists
-  repoURL: [[ .Gateway.ChartRepo ]]
-  chartName: [[ .Gateway.ChartName ]]
+  repoURL: [[ .Charts.Gateway.Repo ]]
+  chartName: [[ .Charts.Gateway.Name ]]
   releaseName: gateway
   namespace: [[ gatewayNamespace ]]
-  version: [[ .Gateway.ChartVersion ]]
+  version: [[ .Charts.Gateway.Version ]]
   options:
     # The Gateway API CRDs come with Cilium, and cert-manager's with
     # cert-manager, so the first tries can fail on a new cluster, also
@@ -139,9 +139,9 @@ spec:
     [[- if .GatewayTLS ]]
     tls:
       enabled: true
-      server: [[ .Gateway.ACMEServer ]]
-      [[- if .Gateway.ACMEEmail ]]
-      email: [[ .Gateway.ACMEEmail ]]
+      server: [[ .ACME.Server ]]
+      [[- if .ACME.Email ]]
+      email: [[ .ACME.Email ]]
       [[- end ]]
     [[- end ]]
 [[- if .DNS.Zone ]]
@@ -157,11 +157,11 @@ spec:
   clusterSelector:
     matchLabels:
       forge/oidc-discovery: "true"
-  repoURL: [[ .OIDCDiscovery.ChartRepo ]]
-  chartName: [[ .OIDCDiscovery.ChartName ]]
+  repoURL: [[ .Charts.OIDCDiscovery.Repo ]]
+  chartName: [[ .Charts.OIDCDiscovery.Name ]]
   releaseName: oidc-discovery
   namespace: oidc-discovery
-  version: [[ .OIDCDiscovery.ChartVersion ]]
+  version: [[ .Charts.OIDCDiscovery.Version ]]
   options:
     # The HTTPRoute needs the Gateway API CRDs from Cilium, and the
     # ProxyService the NetBird proxy operator's, so the first tries can fail
@@ -214,7 +214,7 @@ stringData:
       name: cloudflare-api-token
       namespace: [[ gatewayNamespace ]]
     stringData:
-      api-token: [[ quote .Gateway.CloudflareAPIToken ]]
+      api-token: [[ quote .ACME.CloudflareAPIToken ]]
 ---
 apiVersion: addons.cluster.x-k8s.io/v1beta2
 kind: ClusterResourceSet
@@ -269,54 +269,10 @@ spec:
   resources:
     - kind: Secret
       name: netbird-api-key
-[[- if .NetBirdOperator ]]
----
-# NetBird's own Kubernetes operator, only with netbird.operator.enabled.
-apiVersion: addons.cluster.x-k8s.io/v1alpha1
-kind: HelmChartProxy
-metadata:
-  name: netbird
-spec:
-  clusterSelector:
-    matchExpressions:
-      - key: forge/slot
-        operator: Exists
-  repoURL: [[ .NetBird.ChartRepo ]]
-  chartName: [[ .NetBird.ChartName ]]
-  releaseName: netbird-operator
-  namespace: netbird
-  version: [[ .NetBird.ChartVersion ]]
-  options:
-    wait: true
-    timeout: 10m
-    install:
-      createNamespace: true
-  valuesTemplate: |
-    netbird-operator:
-      cluster:
-        name: {{ .Cluster.metadata.name }}
-      [[- if .NetBird.ManagementURL ]]
-      managementURL: [[ .NetBird.ManagementURL ]]
-      [[- end ]]
-      # The operator's pod webhook refuses new pods while the operator isn't
-      # running, which on a new cluster is a few minutes. The chart leaves
-      # out the system namespaces; the default Gateway's is added, since its
-      # chart runs a Job while the add-ons are still coming up.
-      webhook:
-        namespaceSelectors:
-          - key: kubernetes.io/metadata.name
-            operator: NotIn
-            values: [kube-system, kube-public, kube-node-lease, cert-manager, netbird, [[ gatewayNamespace ]]]
-    [[- if .NetBird.DNSZone ]]
-    router:
-      enabled: true
-      dnsZone: [[ .NetBird.DNSZone ]]
-    [[- end ]]
-[[- end ]]
 ---
 # Publishes Services through the NetBird reverse proxy, from ProxyService
-# resources. It uses the same API key, from the Secret the ClusterResourceSet
-# above puts in the netbird namespace.
+# resources. It uses the API key from the Secret the ClusterResourceSet above
+# puts in the netbird namespace.
 apiVersion: addons.cluster.x-k8s.io/v1alpha1
 kind: HelmChartProxy
 metadata:
@@ -326,11 +282,11 @@ spec:
     matchExpressions:
       - key: forge/slot
         operator: Exists
-  repoURL: [[ .NetBird.ProxyOperator.ChartRepo ]]
-  chartName: [[ .NetBird.ProxyOperator.ChartName ]]
+  repoURL: [[ .Charts.NetBirdProxyOperator.Repo ]]
+  chartName: [[ .Charts.NetBirdProxyOperator.Name ]]
   releaseName: netbird-proxy-operator
   namespace: netbird
-  version: [[ .NetBird.ProxyOperator.ChartVersion ]]
+  version: [[ .Charts.NetBirdProxyOperator.Version ]]
   options:
     wait: true
     timeout: 10m

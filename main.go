@@ -56,6 +56,10 @@ func run(addr, configPath, dnsListen string) error {
 	if dnsListen != "" {
 		cfg.DNS.Listen = dnsListen
 	}
+	if err := cfg.ResolveCCMManifest(ctx, http.DefaultClient); err != nil {
+		return err
+	}
+	log.Info("Talos cloud controller manager", "manifest", cfg.Talos.CCMManifest)
 	// In-cluster config when running as a pod, otherwise $KUBECONFIG or ~/.kube/config.
 	restCfg, err := ctrl.GetConfig()
 	if err != nil {
@@ -74,7 +78,7 @@ func run(addr, configPath, dnsListen string) error {
 
 	// DNS for the zone, see internal/dns. The console keeps running if it
 	// can't listen, e.g. when the port is taken.
-	if cfg.DNS.Zone != "" {
+	if cfg.DNSServer() {
 		d := dns.New(cfg.DNS.Zone, k.GatewayIP, log.WithName("dns"))
 		go func() {
 			if err := d.Run(ctx, cfg.DNS.Listen); err != nil {

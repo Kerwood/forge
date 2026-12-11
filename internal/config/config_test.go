@@ -15,14 +15,10 @@ func TestExampleIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.example.yaml: %v", err)
 	}
-	v, ok := cfg.Kubernetes.Version("v1.37.3")
-	if !ok || !strings.Contains(v.Warning, "Cilium") {
-		t.Errorf("v1.37.3 should be offered with a Cilium warning, got %+v", v)
+	if cfg.Kubernetes.Minors != 3 || cfg.Kubernetes.Default != "v1.36" || len(cfg.Kubernetes.Versions) != 0 {
+		t.Errorf("the example looks up three minors, v1.36 by default: %+v", cfg.Kubernetes)
 	}
-	if cfg.Kubernetes.Versions[0].Version != "v1.36.7" {
-		t.Errorf("the default should be v1.36.7, got %s", cfg.Kubernetes.Versions[0].Version)
-	}
-	if cfg.DNS.Zone != "k8s.tunnelr.net" || cfg.NetBird.ProxyDomain != "tunnelr.net" {
+	if cfg.DNS.Zone != "k8s.example.org" || cfg.NetBird.ProxyDomain != "example.org" {
 		t.Errorf("the zone and proxy domain should come from the domain, got %q and %q", cfg.DNS.Zone, cfg.NetBird.ProxyDomain)
 	}
 }
@@ -71,8 +67,8 @@ func TestRequiredSettings(t *testing.T) {
 		t.Fatal("a file without the site settings should be refused")
 	}
 	for _, field := range []string{
-		"proxmox.allowedNodes", "proxmox.sourceNode", "proxmox.templateID", "network.gateway",
-		"network.dnsServers", "network.loadBalancerBase", "talos.installerImage", "cilium.localASN", "cilium.peers",
+		"proxmox.allowedNodes", "proxmox.sourceNode", "proxmox.templateID", "network.nodeNetwork", "network.gateway",
+		"network.dnsServers", "network.loadBalancerNetwork", "talos.schematic", "bgp.localASN", "bgp.peers",
 	} {
 		if !strings.Contains(err.Error(), field) {
 			t.Errorf("the error should name %s, got:\n%v", field, err)
@@ -84,18 +80,146 @@ func TestValidation(t *testing.T) {
 	cases := map[string]struct {
 		yaml, want string
 	}{
-		"bad gateway":     {"network:\n  gateway: 10.5.30\n", "network.gateway"},
-		"bad DNS server":  {"network:\n  dnsServers: [dns.local]\n", "network.dnsServers[0]"},
-		"bad prefix":      {"network:\n  prefix: 28\n", "network.prefix"},
 		"bad domain":      {"domain: not_a_domain\n", "domain"},
 		"bad URL":         {"netbird:\n  managementURL: netbird.example.com\n", "netbird.managementURL"},
-		"peer without IP": {"cilium:\n  localASN: 1\n  peers: [{name: r, asn: 2}]\n", "cilium.peers[0].address"},
+		"peer without IP": {"bgp:\n  localASN: 1\n  peers: [{name: r, asn: 2}]\n", "bgp.peers[0].address"},
 	}
 	for name, tc := range cases {
 		_, err := load(t, tc.yaml)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: the error should name %s, got %v", name, tc.want, err)
 		}
+	}
+}
+
+func TestNetworkValidation(t *testing.T) {
+	network := func(extra string) string {
+		fields := map[string]string{
+			"nodeNetwork": "192.168.1.0/24", "gateway": "192.168.1.1", "dnsServers": "[192.168.1.1]",
+			"loadBalancerNetwork": "10.0.96.0/20",
+		}
+		for _, line := range strings.Split(extra, "\n") {
+			if k, v, ok := strings.Cut(line, ": "); ok {
+				fields[k] = v
+			}
+		}
+		out := "network:\n"
+		for k, v := range fields {
+			out += "  " + k + ": " + v + "\n"
+		}
+		return out
+	}
+	cases := map[string]struct{ set, want string }{
+		"host bits":             {"nodeNetwork: 192.168.1.1/24", "did you mean 192.168.1.0/24"},
+		"not a network":         {"nodeNetwork: 192.168.1.0", "network.nodeNetwork"},
+		"gateway outside":       {"gateway: 192.168.2.1", "outside the node network"},
+		"gateway not in slot0":  {"gateway: 192.168.1.100", "must be in slot 0, 192.168.1.0/28"},
+		"bad DNS server":        {"dnsServers: [dns.local]", "network.dnsServers[0]"},
+		"slot too small":        {"slotSize: 30", "network.slotSize"},
+		"slot as big as net":    {"slotSize: 24", "no room for /24 slots"},
+		"overlap":               {"loadBalancerNetwork: 192.168.0.0/16", "overlaps the node network"},
+		"pools too small":       {"loadBalancerNetwork: 10.0.96.0/21", "has 8 /24s, but the node network has 16 slots"},
+		"pool smaller than /24": {"loadBalancerNetwork: 10.0.96.0/25", "smaller than the /24"},
+		"bad vlan":              {"vlan: 5000", "network.vlan"},
+	}
+	for name, tc := range cases {
+		_, err := load(t, network(tc.set))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: the error should say %q, got %v", name, tc.want, err)
+		}
+	}
+	// A /27 slot halves the slots, so a /21 is enough.
+	if _, err := load(t, network("slotSize: 27\nloadBalancerNetwork: 10.0.96.0/21")); err != nil {
+		t.Errorf("/27 slots with a /21: %v", err)
+	}
+}
+
+func TestTalosAndKubernetes(t *testing.T) {
+	cfg, err := load(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Talos.Installer(); got != "factory.talos.dev/nocloud-installer/"+strings.Repeat("a", 64)+":v1.14.7" {
+		t.Errorf("installer %s", got)
+	}
+	if cfg.Kubernetes.Minors != 3 || cfg.Kubernetes.Default != "" || len(cfg.Kubernetes.Versions) != 0 {
+		t.Errorf("by default three minors are looked up: %+v", cfg.Kubernetes)
+	}
+	cfg, err = load(t, "talos:\n  installerImage: registry.example.com/talos/installer\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Talos.Installer(); got != "registry.example.com/talos/installer:v1.14.7" {
+		t.Errorf("an own image gets the version as tag: %s", got)
+	}
+	cases := map[string]struct{ yaml, want string }{
+		"bad schematic":    {"talos:\n  schematic: abc\n", "not a schematic ID"},
+		"image with a tag": {"talos:\n  installerImage: registry.example.com:5000/installer:v1.14.7\n", "without a tag"},
+		"unknown default":  {"kubernetes:\n  versions: [v1.36.7]\n  default: v1.34\n", "kubernetes.default: v1.34 isn't one of"},
+		"bad default":      {"kubernetes:\n  default: latest\n", "isn't a version like v1.36"},
+		"bad format":       {"proxmox:\n  allowedNodes: [pve]\n  sourceNode: pve\n  templateID: 100\n  format: img\n", "proxmox.format: \"img\" must be raw, qcow2 or vmdk"},
+		"no minors":        {"kubernetes:\n  minors: 0\n", "kubernetes.minors must be between 1 and 10"},
+	}
+	for name, tc := range cases {
+		if _, err := load(t, tc.yaml); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: want %q, got %v", name, tc.want, err)
+		}
+	}
+}
+
+func TestBGPValidation(t *testing.T) {
+	cases := map[string]struct{ yaml, want string }{
+		"same name":    {"bgp:\n  localASN: 64513\n  peers: [{name: r, address: 192.168.1.1, asn: 64512}, {name: r, address: 192.168.1.2, asn: 64512}]\n", `bgp.peers[1].name: "r" is also bgp.peers[0]'s name`},
+		"same address": {"bgp:\n  localASN: 64513\n  peers: [{name: a, address: 192.168.1.1, asn: 64512}, {name: b, address: 192.168.1.1, asn: 64512}]\n", "bgp.peers[1].address: 192.168.1.1 is also bgp.peers[0]'s address"},
+		"ASN too big":  {"bgp:\n  localASN: 4294967295\n  peers: [{name: a, address: 192.168.1.1, asn: 64512}]\n", "bgp.localASN: 4294967295 is not an ASN"},
+		"negative ASN": {"bgp:\n  localASN: 64513\n  peers: [{name: a, address: 192.168.1.1, asn: -1}]\n", "bgp.peers[0].asn: -1 is not an ASN"},
+	}
+	for name, tc := range cases {
+		if _, err := load(t, tc.yaml); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: want %q, got %v", name, tc.want, err)
+		}
+	}
+	// A 4-byte ASN is fine.
+	if _, err := load(t, "bgp:\n  localASN: 4200000000\n  peers: [{name: a, address: 192.168.1.1, asn: 64512}]\n"); err != nil {
+		t.Errorf("4-byte ASN: %v", err)
+	}
+}
+
+func TestCharts(t *testing.T) {
+	cfg, err := load(t, "charts:\n  gateway:\n    version: 1.0.3\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := cfg.Charts.Gateway; g.Version != "1.0.3" || g.Name != "capi-gateway" || g.Repo != "https://kerwood.github.io/helm-charts" {
+		t.Errorf("a set version keeps the default repo and name: %+v", g)
+	}
+	if _, err := load(t, "charts:\n  cilium:\n    version: \"\"\n    repo: charts.example.com\n"); err == nil ||
+		!strings.Contains(err.Error(), "charts.cilium.repo") || !strings.Contains(err.Error(), "charts.cilium.version is required") {
+		t.Errorf("want repo and version errors, got %v", err)
+	}
+}
+
+func TestDNSServer(t *testing.T) {
+	cfg, err := load(t, "domain: example.org\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.DNSServer() {
+		t.Error("with a zone, Forge answers DNS by default")
+	}
+	cfg, err = load(t, "domain: example.org\ndns:\n  server: false\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DNSServer() || cfg.DNS.Zone != "k8s.example.org" {
+		t.Errorf("without the server the zone stays, for the names: server %v, zone %q", cfg.DNSServer(), cfg.DNS.Zone)
+	}
+	cfg, err = load(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DNSServer() {
+		t.Error("without a zone there is nothing to answer")
 	}
 }
 
@@ -130,20 +254,20 @@ func TestDerivedSettings(t *testing.T) {
 // replaces it, except talos, which keeps the installer image.
 var siteSections = map[string]string{
 	"proxmox": "proxmox:\n  allowedNodes: [pve]\n  sourceNode: pve\n  templateID: 100\n",
-	"network": "network:\n  gateway: 192.168.1.1\n  dnsServers: [192.168.1.1]\n  loadBalancerBase: 10.0.100.0\n",
-	"cilium":  "cilium:\n  localASN: 64513\n  peers: [{name: router, address: 192.168.1.1, asn: 64512}]\n",
-	"talos":   "talos:\n  installerImage: factory.talos.dev/nocloud-installer/abc\n",
+	"network": "network:\n  nodeNetwork: 192.168.1.0/24\n  gateway: 192.168.1.1\n  dnsServers: [192.168.1.1]\n  loadBalancerNetwork: 10.0.96.0/20\n",
+	"bgp":     "bgp:\n  localASN: 64513\n  peers: [{name: router, address: 192.168.1.1, asn: 64512}]\n",
+	"talos":   "talos:\n  schematic: " + strings.Repeat("a", 64) + "\n",
 }
 
 // load reads the test's settings on top of a minimal valid site.
 func load(t *testing.T, settings string) (Config, error) {
 	t.Helper()
 	text := settings
-	for _, key := range []string{"proxmox", "network", "cilium", "talos"} {
+	for _, key := range []string{"proxmox", "network", "bgp", "talos"} {
 		switch {
 		case !strings.Contains(settings, key+":\n"):
 			text += siteSections[key]
-		case key == "talos":
+		case key == "talos" && !strings.Contains(settings, "schematic:") && !strings.Contains(settings, "installerImage:"):
 			text = strings.Replace(text, "talos:\n", siteSections["talos"], 1)
 		}
 	}
@@ -155,24 +279,15 @@ func load(t *testing.T, settings string) (Config, error) {
 }
 
 func TestKubernetesVersionsInConfigFile(t *testing.T) {
-	// Plain versions, as before, and versions with a warning.
-	cfg, err := load(t, `
-kubernetes:
-  versions:
-    - v1.35.11
-    - version: v1.37.3
-      warning: Not officially supported.
-`)
+	cfg, err := load(t, "kubernetes:\n  versions: [v1.35.11, v1.37.3]\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []KubernetesVersion{{Version: "v1.35.11"}, {Version: "v1.37.3", Warning: "Not officially supported."}}
-	if len(cfg.Kubernetes.Versions) != 2 || cfg.Kubernetes.Versions[0] != want[0] || cfg.Kubernetes.Versions[1] != want[1] {
-		t.Errorf("got %+v, want %+v", cfg.Kubernetes.Versions, want)
+	if !slices.Equal(cfg.Kubernetes.Versions, []string{"v1.35.11", "v1.37.3"}) {
+		t.Errorf("got %v", cfg.Kubernetes.Versions)
 	}
-
-	if _, err := load(t, "kubernetes:\n  versions:\n    - version: v1.36.7\n      warnin: typo\n"); err == nil {
-		t.Error("an unknown field should be refused")
+	if _, err := load(t, "kubernetes:\n  versions:\n    - version: v1.36.7\n"); err == nil {
+		t.Error("the old form with version objects should be refused")
 	}
 }
 
@@ -202,17 +317,25 @@ func TestKubernetesVersionsMustFitTalos(t *testing.T) {
 	}
 }
 
-func TestSortedVersions(t *testing.T) {
-	k := Kubernetes{Versions: []KubernetesVersion{{Version: "v1.36.7"}, {Version: "v1.35.11"}, {Version: "v1.37.3"}, {Version: "v1.35.9"}}}
-	var got []string
-	for _, v := range k.Sorted() {
-		got = append(got, v.Version)
+func TestSortAndPickVersions(t *testing.T) {
+	vs := []string{"v1.36.7", "v1.35.11", "v1.37.3", "v1.35.9"}
+	SortVersions(vs)
+	if want := []string{"v1.35.9", "v1.35.11", "v1.36.7", "v1.37.3"}; !slices.Equal(vs, want) {
+		t.Errorf("got %v, want %v", vs, want)
 	}
-	want := []string{"v1.35.9", "v1.35.11", "v1.36.7", "v1.37.3"}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+	cases := map[string]string{
+		"":         "v1.37.3",
+		"v1.35":    "v1.35.11",
+		"v1.36.7":  "v1.36.7",
+		"v1.34":    "v1.37.3", // not offered: the newest
+		"v1.36.99": "v1.37.3",
 	}
-	if k.Versions[0].Version != "v1.36.7" {
-		t.Error("Sorted must not reorder the config, whose first version is the default")
+	for want, got := range cases {
+		if v := PickVersion(vs, want); v != got {
+			t.Errorf("PickVersion(%q) = %s, want %s", want, v, got)
+		}
+	}
+	if PickVersion(nil, "v1.36") != "" {
+		t.Error("nothing offered, nothing picked")
 	}
 }

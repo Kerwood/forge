@@ -3,7 +3,6 @@ package kube
 import (
 	"context"
 	"fmt"
-	"github.com/kerwood/forge/internal/config"
 	"regexp"
 	"sort"
 	"strings"
@@ -49,9 +48,9 @@ type ClusterView struct {
 	Hubble     HubbleView
 	HubbleHost string
 	// OIDC is the OIDC discovery add-on, see issuer.go.
-	OIDC OIDCView
-	Phase      string
-	Status     Status
+	OIDC   OIDCView
+	Phase  string
+	Status Status
 	// Message explains a status that isn't Ready.
 	Message  string
 	Endpoint string
@@ -76,7 +75,7 @@ type ClusterView struct {
 	// UpgradingTo is the version an upgrade in progress goes to, see
 	// upgrade.go. UpgradeTargets are the versions it can be upgraded to.
 	UpgradingTo    string
-	UpgradeTargets []config.KubernetesVersion
+	UpgradeTargets []string
 	// HA is true with 3 control plane nodes. MaxWorkers is the most workers
 	// with the current control plane, MaxWorkersHA with HA.
 	HA           bool
@@ -313,11 +312,7 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 		Addon:       readAddon("OIDC Discovery", oidcDiscoveryRelease),
 	}
 	for _, n := range addonNames {
-		// NetBird's operator is only listed when it is turned on, and OIDC
-		// discovery when the cluster has it.
-		if n.release == "netbird-operator" && !k.config.NetBirdOperator() {
-			continue
-		}
+		// OIDC discovery is only listed when the cluster has it.
 		if n.release == oidcDiscoveryRelease && !v.OIDC.Enabled && !v.OIDC.Addon.Installed {
 			continue
 		}
@@ -375,7 +370,7 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 	v.ControlPlaneChanging = controlPlaneChanging(v.ControlPlaneDesired, num(c, "status", "controlPlane", "replicas"), v.ControlPlaneReady, v.Machines)
 	_, v.CiliumRestartPending = c.GetAnnotations()[CiliumRestartAnnotation]
 	v.UpgradingTo = c.GetAnnotations()[UpgradeAnnotation]
-	v.UpgradeTargets = UpgradeTargets(k.config.Kubernetes.Versions, v.Version)
+	v.UpgradeTargets = UpgradeTargets(k.KubernetesVersions(), v.Version)
 	if v.GatewayIP != "" {
 		v.GatewayHostname = GatewayHostname(v.Name, k.config.DNS.Zone)
 		v.GatewayTLS = k.config.GatewayTLS()
@@ -577,8 +572,6 @@ func num(u *unstructured.Unstructured, fields ...string) int64 {
 var addonNames = []struct{ name, release, description string }{
 	{"Cert Manager", "cert-manager",
 		"Issues and renews TLS certificates, like the Default Gateway's from Let's Encrypt."},
-	{"NetBird", "netbird-operator",
-		"The NetBird Kubernetes operator: routing peers and network resources, to reach Services from NetBird peers."},
 	{"NetBird Proxy", "netbird-proxy-operator",
 		"Publishes Services through the NetBird reverse proxy, from ProxyService resources."},
 	{"Default Gateway", "gateway",

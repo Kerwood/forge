@@ -6,11 +6,11 @@ metadata:
     cni: cilium
     forge/slot: "1"
   annotations:
-    forge/lb-cidr: 10.0.100.0/24
-    forge/gateway-ip: 10.0.100.1
-    forge/lb-start: 10.0.100.2
-    forge/lb-stop: 10.0.100.254
-    forge/sa-issuer: https://oidc.homelab-1.k8s.tunnelr.net
+    forge/lb-cidr: 10.0.97.0/24
+    forge/gateway-ip: 10.0.97.1
+    forge/lb-start: 10.0.97.2
+    forge/lb-stop: 10.0.97.254
+    forge/sa-issuer: https://oidc.homelab-1.k8s.example.org
 spec:
   controlPlaneRef:
     apiGroup: controlplane.cluster.x-k8s.io

@@ -10,31 +10,29 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kerwood/forge/internal/config"
 )
 
-// The node network is split into /28 blocks, one slot per cluster. In each block:
+// The node network is split into blocks of network.slotSize, one slot per
+// cluster. In each block:
 //
-//	+0       unused
-//	+1       Kubernetes API VIP
-//	+2..+14  node IPs (13)
-//	+15      unused
+//	+0          unused
+//	+1          Kubernetes API VIP
+//	+2..size-2  node IPs
+//	size-1      unused
 //
-// Slot 0 is always reserved, since it holds the network address and usually
-// the gateway. Slot n gets the LoadBalancer pool loadBalancerBase + (n-1)*256 /24.
+// Slot 0 is always reserved, since it holds the network address and the
+// gateway. Slot n gets the nth /24 of network.loadBalancerNetwork as its
+// LoadBalancer pool. A slot that overlaps an existing cluster's block or pool,
+// after the settings changed, is skipped, see claimSlot.
 const (
-	slotPrefix = 28
-	slotSize   = 1 << (32 - slotPrefix)
-	// NodeIPsPerSlot is the number of node IPs in a slot.
-	NodeIPsPerSlot = slotSize - 3
 	// SpareNodeIPs are kept free for rolling updates. A Kubernetes upgrade can
 	// roll out the control plane and the workers at the same time, and each
 	// creates a new node before deleting an old one.
 	SpareNodeIPs = 2
-	// MaxNodesPerSlot is the most nodes, control plane included, a cluster can have.
-	MaxNodesPerSlot = NodeIPsPerSlot - SpareNodeIPs
 
 	// SlotClaimLabel marks the ConfigMaps that claim a slot.
 	SlotClaimLabel = "forge/slot-claim"
@@ -91,12 +89,22 @@ type Slot struct {
 	ServicesStop  netip.Addr
 }
 
+// NodeIPsPerSlot is the number of node IPs in a slot.
+func NodeIPsPerSlot(cfg config.Config) int {
+	return 1<<(32-cfg.Network.SlotSize) - 3
+}
+
+// MaxNodesPerSlot is the most nodes, control plane included, a cluster can have.
+func MaxNodesPerSlot(cfg config.Config) int {
+	return NodeIPsPerSlot(cfg) - SpareNodeIPs
+}
+
 // AllSlots returns every usable slot of the node network.
 func AllSlots(cfg config.Config) ([]Slot, error) {
-	if cfg.Network.Prefix < 16 || cfg.Network.Prefix > slotPrefix-1 {
-		return nil, fmt.Errorf("config: network.prefix must be between 16 and %d to hold more than one /%d slot", slotPrefix-1, slotPrefix)
+	count := cfg.Network.Slots()
+	if count < 2 {
+		return nil, fmt.Errorf("config: network.nodeNetwork %q has no room for /%d slots", cfg.Network.NodeNetwork, cfg.Network.SlotSize)
 	}
-	count := 1 << (slotPrefix - cfg.Network.Prefix)
 	slots := make([]Slot, 0, count-1)
 	for n := 1; n < count; n++ {
 		s, err := SlotFor(cfg, n)
@@ -110,32 +118,68 @@ func AllSlots(cfg config.Config) ([]Slot, error) {
 
 // SlotFor returns the addresses of slot n.
 func SlotFor(cfg config.Config, n int) (Slot, error) {
-	gw, err := netip.ParseAddr(cfg.Network.Gateway)
-	if err != nil || !gw.Is4() {
-		return Slot{}, fmt.Errorf("config: network.gateway %q is not an IPv4 address", cfg.Network.Gateway)
+	nodes, err := cfg.Network.NodePrefix()
+	if err != nil {
+		return Slot{}, fmt.Errorf("config: %w", err)
 	}
-	lbBase, err := netip.ParseAddr(cfg.Network.LoadBalancerBase)
-	if err != nil || !lbBase.Is4() {
-		return Slot{}, fmt.Errorf("config: network.loadBalancerBase %q is not an IPv4 address", cfg.Network.LoadBalancerBase)
+	lbNet, err := cfg.Network.LoadBalancerPrefix()
+	if err != nil {
+		return Slot{}, fmt.Errorf("config: %w", err)
 	}
-	network := netip.PrefixFrom(gw, cfg.Network.Prefix).Masked()
-	base := toUint(network.Addr()) + uint32(n*slotSize)
-	lb := netip.PrefixFrom(fromUint(toUint(lbBase)+uint32((n-1)*256)), 24).Masked()
+	size := uint32(1) << (32 - cfg.Network.SlotSize)
+	base := toUint(nodes.Addr()) + uint32(n)*size
+	lb := netip.PrefixFrom(fromUint(toUint(lbNet.Addr())+uint32(n)*256), 24)
 	gateway, start, stop, err := LoadBalancerAddresses(lb)
 	if err != nil {
 		return Slot{}, err
 	}
 	return Slot{
 		N:             n,
-		Block:         netip.PrefixFrom(fromUint(base), slotPrefix),
+		Block:         netip.PrefixFrom(fromUint(base), cfg.Network.SlotSize),
 		VIP:           fromUint(base + 1),
 		NodeIPStart:   fromUint(base + 2),
-		NodeIPEnd:     fromUint(base + slotSize - 2),
+		NodeIPEnd:     fromUint(base + size - 2),
 		LoadBalancer:  lb,
 		GatewayIP:     gateway,
 		ServicesStart: start,
 		ServicesStop:  stop,
 	}, nil
+}
+
+// inUse are the addresses existing clusters have: the node block and
+// LoadBalancer pool their slot claims record, and, in case a claim lacks
+// them, each Cluster's own pool annotation and API VIP. Clusters made with
+// other settings, like another slot size or LoadBalancer network, keep their
+// addresses, so new slots must avoid them.
+func inUse(claims []corev1.ConfigMap, clusters []unstructured.Unstructured) []netip.Prefix {
+	var out []netip.Prefix
+	add := func(s string) {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p.Masked())
+		} else if a, err := netip.ParseAddr(s); err == nil {
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+		}
+	}
+	for _, cm := range claims {
+		add(cm.Data["block"])
+		add(cm.Data["loadBalancer"])
+	}
+	for i := range clusters {
+		add(clusters[i].GetAnnotations()[LoadBalancerAnnotation])
+		add(str(&clusters[i], "spec", "controlPlaneEndpoint", "host"))
+	}
+	return out
+}
+
+// taken reports whether a slot's node block or LoadBalancer pool overlaps
+// addresses in use.
+func taken(s Slot, used []netip.Prefix) bool {
+	for _, p := range used {
+		if p.Overlaps(s.Block) || p.Overlaps(s.LoadBalancer) {
+			return true
+		}
+	}
+	return false
 }
 
 func toUint(a netip.Addr) uint32 {
@@ -165,7 +209,22 @@ func (k *Kube) SlotUsage(ctx context.Context) (SlotUsage, error) {
 	if err := k.cache.List(ctx, &list, client.InNamespace(k.config.Namespace), client.MatchingLabels{SlotClaimLabel: "true"}); err != nil {
 		return SlotUsage{}, err
 	}
-	return SlotUsage{Used: len(list.Items), Total: len(slots)}, nil
+	clusters := newList(ClusterGVK)
+	if err := k.cache.List(ctx, clusters, client.InNamespace(k.config.Namespace)); err != nil {
+		return SlotUsage{}, err
+	}
+	return slotUsage(slots, inUse(list.Items, clusters.Items)), nil
+}
+
+// slotUsage counts the slots whose addresses are in use.
+func slotUsage(slots []Slot, used []netip.Prefix) SlotUsage {
+	u := SlotUsage{Total: len(slots)}
+	for _, s := range slots {
+		if taken(s, used) {
+			u.Used++
+		}
+	}
+	return u
 }
 
 func (u SlotUsage) Free() int { return max(0, u.Total-u.Used) }
@@ -184,7 +243,19 @@ func (k *Kube) claimSlot(ctx context.Context, cluster string) (Slot, *corev1.Con
 	if err != nil {
 		return Slot{}, nil, err
 	}
+	claims, err := k.claims(ctx)
+	if err != nil {
+		return Slot{}, nil, fmt.Errorf("reading the slot claims: %w", err)
+	}
+	clusters := newList(ClusterGVK)
+	if err := k.client.List(ctx, clusters, client.InNamespace(k.config.Namespace)); err != nil {
+		return Slot{}, nil, fmt.Errorf("reading the clusters: %w", err)
+	}
+	used := inUse(claims, clusters.Items)
 	for _, s := range slots {
+		if taken(s, used) {
+			continue
+		}
 		cm := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      claimName(s.N),

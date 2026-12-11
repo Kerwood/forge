@@ -2,12 +2,13 @@ package views
 
 import (
 	"fmt"
-	"net/netip"
 	"strconv"
+	"strings"
 
 	"github.com/kerwood/forge/components/card"
 	"github.com/kerwood/forge/components/icon"
 	"github.com/kerwood/forge/internal/config"
+	"github.com/kerwood/forge/internal/kube"
 )
 
 // SettingsData is the settings Forge runs with: the config file on top of
@@ -17,6 +18,8 @@ type SettingsData struct {
 	// YAML is the whole config, without secrets, which aren't in it.
 	YAML  string
 	Slots int
+	// KubernetesVersions are the versions the create form offers.
+	KubernetesVersions []string
 }
 
 type secret struct {
@@ -27,7 +30,7 @@ type secret struct {
 func secrets(c config.Config) []secret {
 	return []secret{
 		{"NETBIRD_API_KEY", "Installs the NetBird add-ons in every cluster.", c.NetBird.APIKey != ""},
-		{"CLOUDFLARE_API_TOKEN", "HTTPS on the default Gateways, with Let's Encrypt certificates.", c.Gateway.CloudflareAPIToken != ""},
+		{"CLOUDFLARE_API_TOKEN", "HTTPS on the default Gateways, with Let's Encrypt certificates.", c.ACME.CloudflareAPIToken != ""},
 	}
 }
 
@@ -46,6 +49,9 @@ func dnsSubs(c config.Config) []string {
 	if c.DNS.Zone == "" {
 		return []string{"No DNS, and the Gateways have no hostname. Set domain or dns.zone."}
 	}
+	if !c.DNS.Server {
+		return []string{"Forge doesn't answer DNS: each cluster needs a record *.<cluster>." + c.DNS.Zone + " for its Gateway IP, shown on its page."}
+	}
 	return []string{"Forge answers *.<cluster>." + c.DNS.Zone + " on " + c.DNS.Listen + "."}
 }
 
@@ -59,7 +65,7 @@ func tlsValue(c config.Config) string {
 func tlsSubs(c config.Config) []string {
 	switch {
 	case c.GatewayTLS():
-		return []string{"Let's Encrypt via Cloudflare DNS-01.", c.Gateway.ACMEServer}
+		return []string{"Let's Encrypt via Cloudflare DNS-01.", c.ACME.Server}
 	case c.DNS.Zone == "":
 		return []string{"Needs a DNS zone."}
 	default:
@@ -91,29 +97,32 @@ func netbirdSubs(c config.Config) []string {
 
 // networkValue is the node network, like 10.5.30.0/24.
 func networkValue(c config.Config) string {
-	p, err := netip.ParsePrefix(fmt.Sprintf("%s/%d", c.Network.Gateway, c.Network.Prefix))
-	if err != nil {
-		return c.Network.Gateway
-	}
-	return p.Masked().String()
+	return c.Network.NodeNetwork
 }
 
 func networkSubs(d SettingsData) []string {
 	c := d.Config
 	vlan := "untagged"
-	if c.Proxmox.VLAN != 0 {
-		vlan = "VLAN " + strconv.Itoa(c.Proxmox.VLAN)
+	if c.Network.VLAN != 0 {
+		vlan = "VLAN " + strconv.Itoa(c.Network.VLAN)
 	}
 	return []string{
-		fmt.Sprintf("%d cluster slots, %s", d.Slots, vlan),
-		"LoadBalancer pools from " + c.Network.LoadBalancerBase + "/24",
+		fmt.Sprintf("%d slots of /%d, up to %d nodes each", d.Slots, c.Network.SlotSize, kube.MaxNodesPerSlot(c)),
+		"Gateway " + c.Network.Gateway + ", " + vlan,
+		"LoadBalancer pools " + c.Network.LoadBalancerNetwork + ", a /24 per cluster. The router must accept routes in it.",
 	}
 }
 
-func proxmoxSubs(c config.Config) []string {
+func proxmoxSubs(d SettingsData) []string {
+	c := d.Config
+	k8s := "Kubernetes versions not looked up yet"
+	if len(d.KubernetesVersions) > 0 {
+		k8s = "Kubernetes " + strings.Join(d.KubernetesVersions, ", ")
+	}
 	return []string{
 		fmt.Sprintf("Template %d on %s", c.Proxmox.TemplateID, c.Proxmox.SourceNode),
 		"Talos " + c.Talos.Version,
+		k8s,
 	}
 }
 
@@ -125,7 +134,7 @@ templ SettingsPage(d SettingsData) {
 			@settingTile(icon.Signpost(icon.Props{Size: 16}), "DNS zone", orNone(d.Config.DNS.Zone), dnsSubs(d.Config))
 			@settingTile(icon.Lock(icon.Props{Size: 16}), "Gateways", tlsValue(d.Config), tlsSubs(d.Config))
 			@settingTile(icon.Network(icon.Props{Size: 16}), "Node network", networkValue(d.Config), networkSubs(d))
-			@settingTile(icon.Server(icon.Props{Size: 16}), "Proxmox", d.Config.Proxmox.SourceNode, proxmoxSubs(d.Config))
+			@settingTile(icon.Server(icon.Props{Size: 16}), "Proxmox", d.Config.Proxmox.SourceNode, proxmoxSubs(d))
 			@settingTile(icon.Shield(icon.Props{Size: 16}), "NetBird", netbirdValue(d.Config), netbirdSubs(d.Config))
 		</div>
 		<h2 class="mt-10 mb-3 text-lg font-semibold tracking-tight">Secrets</h2>

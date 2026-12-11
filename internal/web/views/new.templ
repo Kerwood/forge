@@ -2,7 +2,6 @@ package views
 
 import (
 	"fmt"
-	"net/netip"
 	"strconv"
 
 	"github.com/kerwood/forge/components/button"
@@ -23,6 +22,8 @@ type FormData struct {
 	Error  string
 	Config config.Config
 	Usage  kube.SlotUsage
+	// Versions are the Kubernetes versions offered, oldest first.
+	Versions []string
 }
 
 templ NewClusterPage(f FormData) {
@@ -50,27 +51,13 @@ templ NewClusterForm(f FormData) {
 						@field.Label(field.LabelProps{For: "kubernetesVersion"}) {
 							Kubernetes version
 						}
-						@nativeselect.NativeSelect(nativeselect.Props{
-							ID:   "kubernetesVersion",
-							Name: "kubernetesVersion",
-							Attributes: templ.Attributes{
-								"hx-get":     "/clusters/new/version-warning",
-								"hx-trigger": "change",
-								"hx-target":  "#version-warning",
-								"hx-swap":    "outerHTML",
-							},
-						}) {
-							for _, v := range f.Config.Kubernetes.Sorted() {
-								@nativeselect.Option(nativeselect.OptionProps{Value: v.Version, Selected: f.Values["kubernetesVersion"] == v.Version}) {
-									{ v.Version }
-									if v.Warning != "" {
-										{ " (not officially supported by Cilium)" }
-									}
+						@nativeselect.NativeSelect(nativeselect.Props{ID: "kubernetesVersion", Name: "kubernetesVersion"}) {
+							for _, v := range f.Versions {
+								@nativeselect.Option(nativeselect.OptionProps{Value: v, Selected: f.Values["kubernetesVersion"] == v}) {
+									{ v }
 								}
 							}
 						}
-						{{ picked, _ := f.Config.Kubernetes.Version(f.Values["kubernetesVersion"]) }}
-						@VersionWarning(picked.Warning)
 					}
 					@separator.Separator()
 					<div class="grid gap-6 sm:grid-cols-2">
@@ -166,21 +153,7 @@ func maxWorkers(f FormData) int {
 }
 
 func nodeSubnet(c config.Config) string {
-	p, err := netip.ParsePrefix(fmt.Sprintf("%s/%d", c.Network.Gateway, c.Network.Prefix))
-	if err != nil {
-		return "?"
-	}
-	return p.Masked().String()
-}
-
-// VersionWarning is the warning of the picked Kubernetes version. It is
-// replaced when another version is picked, so it is there, empty, without one.
-templ VersionWarning(warning string) {
-	<div id="version-warning">
-		if warning != "" {
-			<p class={ "mt-2 rounded-md border px-3 py-2 text-xs " + tone("warn") }>{ warning }</p>
-		}
-	</div>
+	return c.Network.NodeNetwork
 }
 
 // oidcFormHelp explains the OIDC discovery checkbox.

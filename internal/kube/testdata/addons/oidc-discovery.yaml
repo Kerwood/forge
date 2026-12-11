@@ -18,11 +18,11 @@ spec:
     install:
       createNamespace: true
   valuesTemplate: |
-    hostname: oidc.{{ .Cluster.metadata.name }}.k8s.tunnelr.net
+    hostname: oidc.{{ .Cluster.metadata.name }}.k8s.example.org
     k8s-jwks-proxy:
       httpRoute:
         enabled: true
         gatewayName: default
         gatewayNamespace: gateway
         hostnames:
-          - oidc.{{ .Cluster.metadata.name }}.k8s.tunnelr.net
+          - oidc.{{ .Cluster.metadata.name }}.k8s.example.org

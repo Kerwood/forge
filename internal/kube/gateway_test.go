@@ -35,8 +35,8 @@ func TestSlotGatewayAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.LoadBalancer.String() != "10.0.102.0/24" || s.GatewayIP.String() != "10.0.102.1" ||
-		s.ServicesStart.String() != "10.0.102.2" || s.ServicesStop.String() != "10.0.102.254" {
+	if s.LoadBalancer.String() != "10.0.99.0/24" || s.GatewayIP.String() != "10.0.99.1" ||
+		s.ServicesStart.String() != "10.0.99.2" || s.ServicesStop.String() != "10.0.99.254" {
 		t.Errorf("slot 3: %s %s %s-%s", s.LoadBalancer, s.GatewayIP, s.ServicesStart, s.ServicesStop)
 	}
 }

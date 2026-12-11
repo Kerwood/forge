@@ -37,7 +37,7 @@ rules:
     verbs: [get, list, watch]
   # The shared add-ons: HelmChartProxies, and the ClusterResourceSets with the
   # NetBird key and the Cloudflare token. Delete, for an add-on turned off,
-  # like NetBird's operator. Also the per-cluster releases the
+  # like OIDC discovery without a DNS zone. Also the per-cluster releases the
   # HelmChartProxies create.
   - apiGroups: [addons.cluster.x-k8s.io]
     resources: [helmchartproxies, clusterresourcesets]

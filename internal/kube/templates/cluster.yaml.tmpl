@@ -51,7 +51,7 @@ spec:
   ipv4Config:
     addresses:
       - {{ .Slot.NodeIPStart }}-{{ .Slot.NodeIPEnd }}
-    prefix: {{ .Config.Network.Prefix }}
+    prefix: {{ .NodePrefix.Bits }}
     gateway: {{ .Config.Network.Gateway }}
   dnsServers:
     {{- range .Config.Network.DNSServers }}
@@ -94,7 +94,7 @@ spec:
           apiVersion: v1alpha1
           kind: UnattendedInstallConfig
           installer:
-            image: {{ .Config.Talos.InstallerImage }}:{{ .Config.Talos.Version }}
+            image: {{ .Config.Talos.Installer }}
           provisioning:
             diskSelector:
               match: disk.dev_path == "{{ .Config.Talos.InstallDisk }}"
@@ -154,7 +154,7 @@ spec:
           apiVersion: v1alpha1
           kind: UnattendedInstallConfig
           installer:
-            image: {{ .Config.Talos.InstallerImage }}:{{ .Config.Talos.Version }}
+            image: {{ .Config.Talos.Installer }}
           provisioning:
             diskSelector:
               match: disk.dev_path == "{{ .Config.Talos.InstallDisk }}"
@@ -212,8 +212,8 @@ spec:
           - name: net0
             bridge: {{ .Config.Proxmox.Bridge }}
             model: virtio
-            {{- if .Config.Proxmox.VLAN }}
-            vlan: {{ .Config.Proxmox.VLAN }}
+            {{- if .Config.Network.VLAN }}
+            vlan: {{ .Config.Network.VLAN }}
             {{- end }}
             defaultIPv4: true
       tags:
