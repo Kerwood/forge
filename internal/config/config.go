@@ -298,6 +298,104 @@ type NetBird struct {
 	// A domain the NetBird reverse proxy serves. The whoami demo suggests
 	// whoami-<cluster>.<proxyDomain>.
 	ProxyDomain string `json:"proxyDomain"`
+	// OIDCDiscovery limits who may reach the public OIDC discovery endpoints.
+	OIDCDiscovery ProxyAccess `json:"oidcDiscovery"`
+}
+
+// ProxyAccess limits who may connect to a NetBird proxy service.
+type ProxyAccess struct {
+	// CrowdSec IP reputation: off, observe or enforce. Empty is off. Needs a
+	// proxy domain that supports CrowdSec.
+	CrowdSec string `json:"crowdsec,omitempty"`
+	// Rules allow or block a country, an IP address or a CIDR block. With an
+	// allow rule of a kind, only what such rules allow may connect, like only
+	// the allowed countries.
+	Rules []AccessRule `json:"rules,omitempty"`
+}
+
+// AccessRule allows or blocks one country, IP address or CIDR block.
+type AccessRule struct {
+	// Action is allow or block.
+	Action string `json:"action"`
+	// One of: a country as an ISO 3166-1 alpha-2 code, like DK, an IP
+	// address, or a CIDR block.
+	Country string `json:"country,omitempty"`
+	IP      string `json:"ip,omitempty"`
+	CIDR    string `json:"cidr,omitempty"`
+}
+
+var countryRe = regexp.MustCompile(`^[A-Z]{2}$`)
+
+func (a ProxyAccess) validate(field string) []error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if a.CrowdSec != "" && !slices.Contains([]string{"off", "observe", "enforce"}, a.CrowdSec) {
+		add("%s.crowdsec: %q must be off, observe or enforce", field, a.CrowdSec)
+	}
+	for i, r := range a.Rules {
+		f := fmt.Sprintf("%s.rules[%d]", field, i)
+		if r.Action != "allow" && r.Action != "block" {
+			add("%s.action: %q must be allow or block", f, r.Action)
+		}
+		set := 0
+		for _, v := range []string{r.Country, r.IP, r.CIDR} {
+			if v != "" {
+				set++
+			}
+		}
+		if set != 1 {
+			add("%s needs exactly one of country, ip or cidr", f)
+			continue
+		}
+		switch {
+		case r.Country != "" && !countryRe.MatchString(r.Country):
+			add("%s.country: %q isn't a country code like DK", f, r.Country)
+		case r.IP != "":
+			if _, err := netip.ParseAddr(r.IP); err != nil {
+				add("%s.ip: %q isn't an IP address", f, r.IP)
+			}
+		case r.CIDR != "":
+			if _, err := netip.ParsePrefix(r.CIDR); err != nil {
+				add("%s.cidr: %q isn't a CIDR block like 203.0.113.0/24", f, r.CIDR)
+			}
+		}
+	}
+	return errs
+}
+
+// Restrictions are the rules as the NetBird proxy takes them, the
+// ProxyService's accessRestrictions: lists of allowed and blocked countries
+// and CIDR blocks, an IP address as a CIDR block of one. Empty when there is
+// nothing to restrict.
+func (a ProxyAccess) Restrictions() map[string]any {
+	out := map[string]any{}
+	add := func(key, value string) {
+		list, _ := out[key].([]string)
+		if !slices.Contains(list, value) {
+			out[key] = append(list, value)
+		}
+	}
+	for _, r := range a.Rules {
+		switch {
+		case r.Country != "":
+			add(r.Action+"edCountries", r.Country)
+		case r.IP != "":
+			if ip, err := netip.ParseAddr(r.IP); err == nil {
+				add(r.Action+"edCidrs", netip.PrefixFrom(ip, ip.BitLen()).String())
+			}
+		case r.CIDR != "":
+			if p, err := netip.ParsePrefix(r.CIDR); err == nil {
+				add(r.Action+"edCidrs", p.Masked().String())
+			}
+		}
+	}
+	if a.CrowdSec != "" {
+		out["crowdsec"] = a.CrowdSec
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // APIURL is the URL of the NetBird management API, NetBird Cloud by default.
@@ -455,7 +553,7 @@ func Default() Config {
 			Cilium:               Chart{Repo: kerwoodCharts, Name: "capi-cilium", Version: "1.0.5"},
 			CertManager:          Chart{Repo: "https://charts.jetstack.io", Name: "cert-manager", Version: "v1.21.3"},
 			Gateway:              Chart{Repo: kerwoodCharts, Name: "capi-gateway", Version: "1.1.0"},
-			OIDCDiscovery:        Chart{Repo: kerwoodCharts, Name: "capi-oidc-discovery", Version: "1.0.0"},
+			OIDCDiscovery:        Chart{Repo: kerwoodCharts, Name: "capi-oidc-discovery", Version: "1.1.0"},
 			NetBirdProxyOperator: Chart{Repo: kerwoodCharts, Name: "netbird-proxy-operator", Version: "0.1.2"},
 		},
 		// Not 5353, which is mDNS, open on most desktops.
@@ -595,6 +693,7 @@ func (c Config) validate() []error {
 	errs = append(errs, c.Charts.validate()...)
 
 	httpURL("netbird.managementURL", c.NetBird.ManagementURL)
+	errs = append(errs, c.NetBird.OIDCDiscovery.validate("netbird.oidcDiscovery")...)
 	if c.NetBird.Enabled && c.NetBird.APIKey == "" {
 		add("netbird.enabled needs a NetBird service user's token in NETBIRD_API_KEY")
 	}

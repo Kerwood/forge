@@ -267,6 +267,28 @@ data:
 
       # proxyDomain: example.org   # defaults to <domain>
 
+      # Who may reach the public OIDC discovery endpoints on the NetBird proxy.
+      # Cloud providers fetch the keys from their own networks, often in another
+      # country than yours: allow what they fetch from.
+      # oidcDiscovery:
+      #   # CrowdSec IP reputation: off, observe or enforce. Empty is off. Needs
+      #   # a proxy domain with CrowdSec.
+      #   crowdsec: enforce
+      #
+      #   # Rules that allow or block a country (an ISO code like DK), an IP
+      #   # address or a CIDR block. Once there is an allow rule for countries,
+      #   # or for addresses, only what the allow rules of that kind cover may
+      #   # connect. No rules allow everyone.
+      #   rules:
+      #     - action: allow
+      #       country: DK
+      #     - action: allow
+      #       country: US
+      #     - action: block
+      #       ip: 203.0.113.7
+      #     - action: block
+      #       cidr: 198.51.100.0/24
+
     ######################################################
     #                      Add-ons                       #
     ######################################################
@@ -298,7 +320,7 @@ data:
     #   oidcDiscovery:
     #     repo: https://kerwood.github.io/helm-charts
     #     name: capi-oidc-discovery
-    #     version: 1.0.0
+    #     version: 1.1.0
     #
     #   # With NETBIRD_API_KEY.
     #   netbirdProxyOperator:

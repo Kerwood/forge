@@ -12,7 +12,7 @@ spec:
   chartName: capi-oidc-discovery
   releaseName: oidc-discovery
   namespace: oidc-discovery
-  version: 1.0.0
+  version: 1.1.0
   options:
     atomic: true
     wait: true

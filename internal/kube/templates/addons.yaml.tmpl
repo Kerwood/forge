@@ -179,6 +179,10 @@ spec:
     [[- if .OIDCDiscoveryPublic ]]
     netbird:
       enabled: true
+      [[- with .NetBird.OIDCDiscovery.Restrictions ]]
+      accessRestrictions:
+        [[- yaml . 8 ]]
+      [[- end ]]
     [[- end ]]
     k8s-jwks-proxy:
       [[- if .OIDCDiscoveryPublic ]]

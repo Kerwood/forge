@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -244,6 +245,57 @@ func TestNetBirdEnabled(t *testing.T) {
 	}
 	if !cfg.NetBirdEnabled() || !cfg.OIDCDiscoveryPublic() {
 		t.Error("enabled with a key turns NetBird on, and OIDC discovery public")
+	}
+}
+
+func TestOIDCDiscoveryAccess(t *testing.T) {
+	cfg, err := load(t, `netbird:
+  oidcDiscovery:
+    crowdsec: enforce
+    rules:
+      - {action: allow, country: DK}
+      - {action: allow, cidr: 198.51.100.17/24}
+      - {action: block, ip: 203.0.113.7}
+      - {action: block, ip: "2001:db8::1"}
+      - {action: allow, country: DK}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.NetBird.OIDCDiscovery.Restrictions()
+	want := map[string]any{
+		"crowdsec":         "enforce",
+		"allowedCountries": []string{"DK"},
+		"allowedCidrs":     []string{"198.51.100.0/24"},
+		"blockedCidrs":     []string{"203.0.113.7/32", "2001:db8::1/128"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if (ProxyAccess{}).Restrictions() != nil {
+		t.Error("no rules, no restrictions")
+	}
+	_, err = load(t, `netbird:
+  oidcDiscovery:
+    crowdsec: block
+    rules:
+      - {action: deny, country: DK}
+      - {action: allow, country: dk}
+      - {action: allow, country: DK, ip: 1.2.3.4}
+      - {action: block, ip: 1.2.3}
+      - {action: block, cidr: 10.0.0.0/33}
+`)
+	for _, want := range []string{
+		`crowdsec: "block" must be off, observe or enforce`,
+		`rules[0].action: "deny" must be allow or block`,
+		`rules[1].country: "dk" isn't a country code`,
+		`rules[2] needs exactly one of country, ip or cidr`,
+		`rules[3].ip: "1.2.3" isn't an IP address`,
+		`rules[4].cidr: "10.0.0.0/33" isn't a CIDR block`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
 	}
 }
 

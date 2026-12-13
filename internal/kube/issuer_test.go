@@ -73,6 +73,13 @@ func TestRenderAddonsOIDCDiscovery(t *testing.T) {
 	if v, _ := values(cfg); !strings.Contains(v, "netbird:\n  enabled: true") || !strings.Contains(v, "type: LoadBalancer") {
 		t.Errorf("with NetBird and the proxy domain over the zone, it is public:\n%s", v)
 	}
+	cfg.NetBird.OIDCDiscovery = config.ProxyAccess{CrowdSec: "enforce", Rules: []config.AccessRule{
+		{Action: "allow", Country: "DK"}, {Action: "allow", Country: "US"}, {Action: "block", IP: "203.0.113.7"},
+	}}
+	want := "  accessRestrictions:\n    allowedCountries:\n    - DK\n    - US\n    blockedCidrs:\n    - 203.0.113.7/32\n    crowdsec: enforce"
+	if v, _ := values(cfg); !strings.Contains(v, want) {
+		t.Errorf("the rules go to the ProxyService as lists, want\n%s\nin\n%s", want, v)
+	}
 	cfg.NetBird.ProxyDomain = "example.com"
 	if v, _ := values(cfg); strings.Contains(v, "netbird") {
 		t.Errorf("a proxy domain that doesn't cover the zone can't serve the issuer:\n%s", v)
