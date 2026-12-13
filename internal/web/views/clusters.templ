@@ -70,15 +70,15 @@ templ ClusterTable(clusters []kube.ClusterView) {
 			// Fixed column widths, so the columns don't move when a status changes.
 			@table.Table(table.Props{Class: "table-fixed"}) {
 				<colgroup>
-					<col style="width: 26%"/>
-					<col style="width: 13%"/>
+					<col style="width: 20%"/>
 					<col style="width: 11%"/>
+					<col style="width: 11%"/>
+					<col style="width: 9%"/>
 					<col style="width: 8%"/>
-					<col style="width: 8%"/>
 					<col style="width: 11%"/>
 					<col style="width: 11%"/>
-					<col style="width: 6%"/>
-					<col style="width: 6%"/>
+					<col style="width: 10%"/>
+					<col style="width: 9%"/>
 				</colgroup>
 				@table.Header(table.HeaderProps{Class: "bg-muted/40"}) {
 					@table.Row() {
@@ -102,13 +102,13 @@ templ ClusterTable(clusters []kube.ClusterView) {
 }
 
 templ head(text string) {
-	@table.Head(table.HeadProps{Class: "h-10 text-xs font-medium tracking-wide text-muted-foreground uppercase first:pl-5 last:pr-5"}) {
+	@table.Head(table.HeadProps{Class: "h-10 truncate text-xs font-medium tracking-wide text-muted-foreground uppercase first:pl-5 last:pr-5"}) {
 		{ text }
 	}
 }
 
 templ cell() {
-	@table.Cell(table.CellProps{Class: "py-3 whitespace-normal break-words first:pl-5 last:pr-5"}) {
+	@table.Cell(table.CellProps{Class: "py-3 truncate first:pl-5 last:pr-5"}) {
 		{ children... }
 	}
 }
@@ -117,7 +117,8 @@ templ ClusterRows(clusters []kube.ClusterView) {
 	for _, c := range clusters {
 		@table.Row() {
 			@cell() {
-				<a href={ templ.SafeURL(clusterURL(c.Name)) } class="font-medium text-foreground hover:text-primary hover:underline">{ c.Name }</a>
+				// A long name is cut to the column's width, the whole name on hover.
+				<a href={ templ.SafeURL(clusterURL(c.Name)) } class="block truncate font-medium text-foreground hover:text-primary hover:underline" title={ c.Name }>{ c.Name }</a>
 			}
 			@cell() {
 				@StatusBadge(c.Status)
@@ -139,7 +140,9 @@ templ ClusterRows(clusters []kube.ClusterView) {
 			}
 			@cell() {
 				if c.Announce == "l2" {
-					<span class="text-muted-foreground" title="The LoadBalancer IPs are announced with ARP on the node network">L2</span>
+					@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(""), Attributes: templ.Attributes{"title": "The LoadBalancer IPs are announced with ARP on the node network"}}) {
+						L2
+					}
 				} else if len(c.BGPPeers) > 0 && c.BGPState != kube.RemoteUnavailable {
 					@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(bgpSummaryTone(c)), Attributes: templ.Attributes{"title": "BGP sessions established"}}) {
 						{ fmt.Sprintf("BGP %d/%d", c.BGPEstablished(), len(c.BGPPeers)) }

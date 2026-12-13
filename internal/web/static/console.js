@@ -1,6 +1,28 @@
 // Small behaviors the components don't cover. Event delegation on document,
 // so it keeps working for elements that live updates replace.
 
+// The list and cluster pages keep an event stream open for live updates.
+// Over plain HTTP the browser opens at most 6 connections to a site, so
+// streams of pages that are left but kept, like in the back-forward cache,
+// would soon use them all, and every request after that waits: the site
+// hangs. So a page closes its streams when it is hidden, and reloads, with a
+// fresh stream and state, when the browser shows it again from the cache.
+// This runs before htmx opens the streams, see defer in the layout.
+const streams = new Set();
+const createEventSource = htmx.createEventSource;
+htmx.createEventSource = (url) => {
+  const source = createEventSource(url);
+  streams.add(source);
+  return source;
+};
+window.addEventListener("pagehide", () => {
+  streams.forEach((source) => source.close());
+  streams.clear();
+});
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) location.reload();
+});
+
 // A confirmation input: the submit buttons of its dialog are only enabled
 // when the input says exactly what data-confirm-word asks for.
 document.addEventListener("input", (e) => {

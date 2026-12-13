@@ -113,7 +113,12 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, r, views.SettingsPage(views.SettingsData{Config: s.config, YAML: string(text), Slots: len(slots), KubernetesVersions: s.kube.KubernetesVersions()}))
+	layout, err := s.kube.IPLayout(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, views.SettingsPage(views.SettingsData{Config: s.config, YAML: string(text), Slots: len(slots), KubernetesVersions: s.kube.KubernetesVersions(), Layout: layout}))
 }
 
 func (s *Server) newCluster(w http.ResponseWriter, r *http.Request) {

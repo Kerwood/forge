@@ -21,6 +21,8 @@ type SettingsData struct {
 	Slots int
 	// KubernetesVersions are the versions the create form offers.
 	KubernetesVersions []string
+	// Layout is how the networks are split into slots and pools.
+	Layout kube.IPLayout
 }
 
 type secret struct {
@@ -153,6 +155,9 @@ templ SettingsPage(d SettingsData) {
 			@settingTile(icon.Server(icon.Props{Size: 16}), "Proxmox", d.Config.Proxmox.SourceNode, proxmoxSubs(d))
 			@settingTile(icon.Shield(icon.Props{Size: 16}), "NetBird", netbirdValue(d.Config), netbirdSubs(d.Config))
 		</div>
+		if len(d.Layout.Slots) > 0 {
+			@IPLayoutSection(d.Layout)
+		}
 		<h2 class="mt-10 mb-3 text-lg font-semibold tracking-tight">Secrets</h2>
 		<p class="mb-3 text-sm text-muted-foreground">Read from the environment only, never from the config file.</p>
 		@card.Card(card.Props{Size: card.SizeSm}) {

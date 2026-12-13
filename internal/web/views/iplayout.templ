@@ -1,0 +1,210 @@
+package views
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/kerwood/forge/components/card"
+	"github.com/kerwood/forge/components/icon"
+	"github.com/kerwood/forge/internal/kube"
+)
+
+// slotClass is the colour of a slot, and of its pool, in the bars.
+func slotClass(s kube.SlotUse) string {
+	switch s.State {
+	case kube.SlotReserved:
+		return "border-border bg-muted text-muted-foreground"
+	case kube.SlotUsed:
+		return "border-primary/60 bg-primary/25 text-foreground"
+	case kube.SlotBlocked:
+		return tone("warn")
+	default:
+		return "border-dashed border-border text-muted-foreground"
+	}
+}
+
+// slotTitle is a slot's addresses, shown on hover.
+func slotTitle(s kube.SlotUse) string {
+	head := fmt.Sprintf("Slot %d", s.N)
+	switch s.State {
+	case kube.SlotReserved:
+		return head + ": " + s.Block.String() + ", the gateway and other hosts. Its pool " + s.LoadBalancer.String() + " is unused."
+	case kube.SlotUsed:
+		head += ": " + s.Cluster
+	case kube.SlotBlocked:
+		head += ": skipped, it overlaps " + s.Cluster + ", made with other settings"
+	default:
+		head += ": free"
+	}
+	return fmt.Sprintf("%s\nNodes %s, VIP %s, node IPs %s-%s\nPool %s, Gateway %s", head, s.Block, s.VIP, s.NodeIPStart, s.NodeIPEnd, s.LoadBalancer, s.GatewayIP)
+}
+
+func slotState(s kube.SlotUse) string {
+	switch s.State {
+	case kube.SlotReserved:
+		return "Gateway and other hosts"
+	case kube.SlotUsed:
+		return s.Cluster
+	case kube.SlotBlocked:
+		return "Skipped, overlaps " + s.Cluster
+	default:
+		return "Free"
+	}
+}
+
+// slotSummary counts the slots by state, like "16 slots: 2 used, 13 free".
+func slotSummary(slots []kube.SlotUse) string {
+	count := map[string]int{}
+	for _, s := range slots {
+		count[s.State]++
+	}
+	out := fmt.Sprintf("%d slots: %d used, %d free", len(slots), count[kube.SlotUsed], count[kube.SlotFree])
+	if n := count[kube.SlotBlocked]; n > 0 {
+		out += fmt.Sprintf(", %d skipped", n)
+	}
+	return out
+}
+
+func announceText(l kube.IPLayout) string {
+	if l.Announce == "l2" {
+		return "answered by a node with ARP on the node network (L2)"
+	}
+	return "announced to the router over BGP"
+}
+
+func bits(p fmt.Stringer) string {
+	s := p.String()
+	return s[strings.Index(s, "/"):]
+}
+
+// IPLayoutSection shows how the node network is split into slots, and the
+// LoadBalancer network into as many pools, slot n with pool n, and who has
+// each.
+templ IPLayoutSection(l kube.IPLayout) {
+	<h2 class="mt-10 mb-3 text-lg font-semibold tracking-tight">IP layout</h2>
+	<p class="mb-3 max-w-3xl text-sm text-muted-foreground">
+		Each cluster gets a slot: a block of the node network, for its API VIP and nodes, and the
+		pool with the same number, for its LoadBalancer IPs, { announceText(l) }. The first address of a pool is the cluster's
+		default Gateway. Slot 0 is kept for the gateway and your other hosts.
+	</p>
+	@card.Card(card.Props{Size: card.SizeSm}) {
+		@card.Content() {
+			<div class="grid gap-3">
+				<div class="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-xs">
+					<span>
+						<span class="font-medium">Nodes</span>
+						<span class="font-mono text-muted-foreground">{ l.NodeNetwork.String() }</span>
+						<span class="text-muted-foreground">in { fmt.Sprint(len(l.Slots)) } { bits(l.Slots[0].Block) } slots</span>
+					</span>
+					<span>
+						<span class="font-medium">LoadBalancer IPs</span>
+						<span class="font-mono text-muted-foreground">{ l.LoadBalancerNetwork.String() }</span>
+						<span class="text-muted-foreground">in { fmt.Sprint(len(l.Slots)) } { bits(l.Slots[0].LoadBalancer) } pools</span>
+					</span>
+				</div>
+				// One box per slot: its node block and its pool belong together, see
+				// the hover text and the table below for their addresses.
+				for _, row := range slotRows(l.Slots) {
+					<div class="grid gap-1">
+						if len(l.Slots) > slotsPerRow {
+							<span class="text-xs text-muted-foreground">Slots { fmt.Sprint(row[0].N) }–{ fmt.Sprint(row[len(row)-1].N) }</span>
+						}
+						@ipBar(row, min(len(l.Slots), slotsPerRow))
+					</div>
+				}
+				<div class="flex flex-wrap gap-4 pt-1 text-xs text-muted-foreground">
+					@legend(kube.SlotUse{State: kube.SlotUsed}, "Used by a cluster")
+					@legend(kube.SlotUse{State: kube.SlotFree}, "Free")
+					@legend(kube.SlotUse{State: kube.SlotReserved}, "Slot 0, the gateway's")
+					@legend(kube.SlotUse{State: kube.SlotBlocked}, "Skipped, overlaps a cluster made with other settings")
+				</div>
+			</div>
+		}
+	}
+	@card.Card(card.Props{Class: "mt-4 gap-0 overflow-hidden py-0"}) {
+		// Collapsed by default: the bars above give the overview, this has
+		// every slot's addresses.
+		<details class="group">
+			<summary class="flex cursor-pointer list-none items-center gap-2 px-5 py-3.5 select-none [&::-webkit-details-marker]:hidden">
+				<span class="text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true">
+					@icon.ChevronRight(icon.Props{Size: 16})
+				</span>
+				<span class="font-medium">Slot addresses</span>
+				<span class="text-sm text-muted-foreground">{ slotSummary(l.Slots) }</span>
+			</summary>
+			<div class="overflow-x-auto border-t border-border">
+				<table class="w-full text-sm">
+					<thead class="bg-muted/40 text-xs tracking-wide text-muted-foreground uppercase">
+						<tr>
+							for _, h := range []string{"Slot", "Nodes", "API VIP", "Node IPs", "Pool", "Gateway IP", "Cluster"} {
+								<th class="h-10 px-3 text-left font-medium whitespace-nowrap first:pl-5 last:pr-5">{ h }</th>
+							}
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-border">
+						for _, s := range l.Slots {
+							<tr class={ templ.KV("text-muted-foreground", s.State != kube.SlotUsed) }>
+								<td class="py-2 pr-3 pl-5 tabular-nums">{ fmt.Sprint(s.N) }</td>
+								<td class="px-3 py-2 font-mono text-xs">{ s.Block.String() }</td>
+								if s.N == 0 {
+									<td class="px-3 py-2" colspan="2">–</td>
+									<td class="px-3 py-2 font-mono text-xs">{ s.LoadBalancer.String() } (unused)</td>
+									<td class="px-3 py-2">–</td>
+								} else {
+									<td class="px-3 py-2 font-mono text-xs">{ s.VIP.String() }</td>
+									<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">{ s.NodeIPStart.String() } – { s.NodeIPEnd.String() }</td>
+									<td class="px-3 py-2 font-mono text-xs">{ s.LoadBalancer.String() }</td>
+									<td class="px-3 py-2 font-mono text-xs">{ s.GatewayIP.String() }</td>
+								}
+								<td class={ "py-2 pr-5 pl-3", templ.KV("font-medium text-foreground", s.State == kube.SlotUsed), templ.KV("text-amber-400", s.State == kube.SlotBlocked) }>{ slotState(s) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</details>
+	}
+	if len(l.Elsewhere) > 0 {
+		<p class="mt-4 mb-2 text-sm text-muted-foreground">Clusters made with other settings keep their addresses, and new clusters skip the slots they overlap:</p>
+		<ul class="grid gap-1 text-sm">
+			for _, c := range l.Elsewhere {
+				<li class="text-muted-foreground">
+					<span class="font-medium text-foreground">{ c.Cluster }</span>: nodes <span class="font-mono text-xs text-foreground">{ c.Block.String() }</span>, pool <span class="font-mono text-xs text-foreground">{ c.LoadBalancer.String() }</span>
+				</li>
+			}
+		</ul>
+	}
+}
+
+// slotsPerRow keeps the slots wide enough to read: more go on the next row.
+const slotsPerRow = 16
+
+// slotRows splits the slots into rows of at most slotsPerRow.
+func slotRows(slots []kube.SlotUse) [][]kube.SlotUse {
+	var rows [][]kube.SlotUse
+	for len(slots) > slotsPerRow {
+		rows = append(rows, slots[:slotsPerRow])
+		slots = slots[slotsPerRow:]
+	}
+	return append(rows, slots)
+}
+
+// ipBar is one row of slots. Every row has columns room for as many slots,
+// so a short last row lines up with the rows above it.
+templ ipBar(slots []kube.SlotUse, columns int) {
+	<div class="grid gap-1" style={ fmt.Sprintf("grid-template-columns: repeat(%d, minmax(0, 1fr))", columns) }>
+		for _, s := range slots {
+			<div class={ "flex h-9 min-w-0 items-center justify-center gap-1 rounded-md border px-1 text-xs tabular-nums " + slotClass(s) } title={ slotTitle(s) }>
+				// Only the number: the cluster's name is in the hover text and the table.
+				{ fmt.Sprint(s.N) }
+			</div>
+		}
+	</div>
+}
+
+templ legend(s kube.SlotUse, text string) {
+	<span class="inline-flex items-center gap-1.5">
+		<span class={ "inline-block size-3 rounded-sm border " + slotClass(s) }></span>
+		{ text }
+	</span>
+}
