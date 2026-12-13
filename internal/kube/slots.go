@@ -260,7 +260,7 @@ func (k *Kube) claimSlot(ctx context.Context, cluster string) (Slot, *corev1.Con
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      claimName(s.N),
 				Namespace: k.config.Namespace,
-				Labels:    map[string]string{SlotClaimLabel: "true"},
+				Labels:    map[string]string{SlotClaimLabel: "true", ManagedByLabel: managedByForge},
 			},
 			Data: map[string]string{
 				"cluster":      cluster,

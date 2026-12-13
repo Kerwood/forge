@@ -2,6 +2,8 @@ apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
 kind: ProxmoxCluster
 metadata:
   name: homelab-1
+  labels:
+    app.kubernetes.io/managed-by: forge
 spec:
   # The Proxmox nodes the VMs may be placed on, as named in the Proxmox UI.
   allowedNodes:

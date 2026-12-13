@@ -2,6 +2,8 @@ apiVersion: addons.cluster.x-k8s.io/v1beta2
 kind: ClusterResourceSet
 metadata:
   name: acme-dns01
+  labels:
+    app.kubernetes.io/managed-by: forge
 spec:
   clusterSelector:
     matchExpressions:

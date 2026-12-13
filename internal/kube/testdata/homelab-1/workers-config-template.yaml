@@ -2,6 +2,8 @@ apiVersion: bootstrap.cluster.x-k8s.io/v1alpha3
 kind: TalosConfigTemplate
 metadata:
   name: homelab-1-w
+  labels:
+    app.kubernetes.io/managed-by: forge
 spec:
   template:
     spec:

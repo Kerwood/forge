@@ -4,6 +4,8 @@ metadata:
   name: cilium
   # No namespace: it must be deployed in the namespace of the Clusters,
   # since the selector only matches Clusters there.
+  labels:
+    app.kubernetes.io/managed-by: forge
 spec:
   # Installs Cilium on every Cluster in this namespace with this label.
   clusterSelector:

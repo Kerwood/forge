@@ -69,6 +69,7 @@ func TestRenderAddonsOIDCDiscovery(t *testing.T) {
 		t.Errorf("without NetBird, no NetBird values:\n%s", v)
 	}
 	cfg.NetBird.APIKey = "nbp_key"
+	cfg.NetBird.Enabled = true
 	if v, _ := values(cfg); !strings.Contains(v, "netbird:\n  enabled: true") || !strings.Contains(v, "type: LoadBalancer") {
 		t.Errorf("with NetBird and the proxy domain over the zone, it is public:\n%s", v)
 	}

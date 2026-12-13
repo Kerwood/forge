@@ -284,9 +284,13 @@ type Chart struct {
 	Version string `json:"version"`
 }
 
-// NetBird is the NetBird proxy operator's settings. It is only installed when
-// the API key is set, in the NETBIRD_API_KEY environment variable.
+// NetBird is the NetBird proxy operator, which publishes Services through the
+// NetBird reverse proxy. It is installed in every cluster when Enabled is
+// set, which needs the API key, in the NETBIRD_API_KEY environment variable.
 type NetBird struct {
+	// Enabled installs the NetBird proxy operator. Off by default: turning it
+	// off uninstalls it, once no cluster publishes anything through it.
+	Enabled bool `json:"enabled"`
 	// The NetBird management URL. Empty is NetBird Cloud.
 	ManagementURL string `json:"managementURL"`
 	// The access token of a NetBird service user, from NETBIRD_API_KEY.
@@ -379,12 +383,17 @@ func (c Config) GatewayTLS() bool {
 	return c.DNS.Zone != "" && len(c.ACME.DNS01) > 0
 }
 
+// NetBirdEnabled reports whether the NetBird proxy operator is installed.
+func (c Config) NetBirdEnabled() bool {
+	return c.NetBird.Enabled && c.NetBird.APIKey != ""
+}
+
 // OIDCDiscoveryPublic reports whether the OIDC discovery add-on also
 // publishes the issuer through the NetBird reverse proxy: that needs the
 // NetBird add-ons, and a proxy domain the issuer's hostnames are under.
 func (c Config) OIDCDiscoveryPublic() bool {
 	d := c.NetBird.ProxyDomain
-	return c.NetBird.APIKey != "" && d != "" && c.DNS.Zone != "" &&
+	return c.NetBirdEnabled() && d != "" && c.DNS.Zone != "" &&
 		(c.DNS.Zone == d || strings.HasSuffix(c.DNS.Zone, "."+d))
 }
 
@@ -586,6 +595,9 @@ func (c Config) validate() []error {
 	errs = append(errs, c.Charts.validate()...)
 
 	httpURL("netbird.managementURL", c.NetBird.ManagementURL)
+	if c.NetBird.Enabled && c.NetBird.APIKey == "" {
+		add("netbird.enabled needs a NetBird service user's token in NETBIRD_API_KEY")
+	}
 	httpURL("acme.server", c.ACME.Server)
 	if len(c.ACME.Credentials) > 0 && len(c.ACME.DNS01) == 0 {
 		add("%s variables are set, but acme.dns01 is empty, so nothing uses them", ACMECredentialsPrefix+"*")

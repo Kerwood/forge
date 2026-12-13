@@ -55,11 +55,11 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, create, patch, update]
-  # The Secret that held the Cloudflare token before acme.dns01, removed at
-  # startup.
+  # Secrets Forge removes: the one that held the Cloudflare token before
+  # acme.dns01, and the NetBird key's when netbird.enabled is turned off.
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [cloudflare-api-token]
+    resourceNames: [cloudflare-api-token, netbird-api-key]
     verbs: [delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

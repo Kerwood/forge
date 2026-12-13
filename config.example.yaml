@@ -5,8 +5,7 @@
 # value. Forge checks the file at startup and lists every problem it finds.
 #
 # Secrets are never read from this file, only from the environment:
-#   NETBIRD_API_KEY       a NetBird service user's token. Without it, no
-#                         NetBird add-ons are installed.
+#   NETBIRD_API_KEY       a NetBird service user's token, for netbird.enabled.
 #   ACME_DNS01_<KEY>      the DNS provider's credentials for acme.dns01, which
 #                         go into each cluster as the Secret acme-dns01:
 #                         ACME_DNS01_API_TOKEN is its key api-token.
@@ -235,8 +234,14 @@ acme:
   #       key: secret-access-key
 
 # The NetBird proxy operator, which publishes Services through the NetBird
-# reverse proxy. Only installed when NETBIRD_API_KEY is set.
+# reverse proxy, and OIDC discovery publicly. Without it, OIDC discovery is
+# only on your network.
 netbird:
+  # Installs the NetBird proxy operator in every cluster. Needs
+  # NETBIRD_API_KEY. Off by default: turning it off uninstalls it once no
+  # cluster publishes anything through it.
+  enabled: false
+
   # The NetBird management URL. Empty is NetBird Cloud.
   managementURL: https://netbird.example.org
 

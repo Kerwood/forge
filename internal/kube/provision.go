@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -167,6 +168,7 @@ func renderObjects(t *template.Template, data any) ([]*unstructured.Unstructured
 		if len(u.Object) == 0 {
 			continue
 		}
+		markOwned(u)
 		objs = append(objs, u)
 	}
 	return objs, nil
@@ -183,8 +185,11 @@ func (k *Kube) apply(ctx context.Context, u *unstructured.Unstructured) error {
 // EnsureAddons applies the shared add-on resources, so a change of a chart
 // version, the BGP settings or the NetBird key is rolled out on restart.
 func (k *Kube) EnsureAddons(ctx context.Context) error {
-	if k.config.NetBird.APIKey == "" {
-		k.log.Info("NETBIRD_API_KEY is not set, NetBird is not installed")
+	switch {
+	case !k.config.NetBird.Enabled && k.config.NetBird.APIKey != "":
+		k.log.Info("netbird.enabled is off, NETBIRD_API_KEY isn't used to install anything")
+	case !k.config.NetBird.Enabled:
+		k.log.Info("netbird.enabled is off, the NetBird proxy operator is not installed")
 	}
 	switch {
 	case !k.config.GatewayTLS():
@@ -215,6 +220,9 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 	if err := k.removeLegacyCloudflare(ctx); err != nil {
 		return err
 	}
+	if !k.config.NetBirdEnabled() && k.netbirdInstalled(ctx) {
+		go k.removeNetBird(ctx)
+	}
 	// The OIDC discovery add-on serves an issuer under the zone, so without
 	// one it is uninstalled from every cluster: the add-on provider
 	// uninstalls the releases of a deleted HelmChartProxy.
@@ -226,6 +234,21 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 	return nil
 }
 
+// netbirdInstalled reports whether the NetBird proxy operator's
+// HelmChartProxy, or the ClusterResourceSet with its key, is still there.
+func (k *Kube) netbirdInstalled(ctx context.Context) bool {
+	for _, o := range []struct {
+		gvk  schema.GroupVersionKind
+		name string
+	}{{HelmChartProxyGVK, "netbird-proxy-operator"}, {ClusterResourceSetGVK, "netbird"}} {
+		u := newObject(o.gvk)
+		if err := k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: o.name}, u); !apierrors.IsNotFound(err) {
+			return true
+		}
+	}
+	return false
+}
+
 // removeLegacyCloudflare deletes what Forge made for the Cloudflare token
 // before acme.dns01: the ClusterResourceSet "cloudflare" and its Secret, which
 // held the token. The clusters' copies are left, the ClusterResourceSet
@@ -233,7 +256,7 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 func (k *Kube) removeLegacyCloudflare(ctx context.Context) error {
 	crs := newObject(ClusterResourceSetGVK)
 	err := k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: "cloudflare"}, crs)
-	if err == nil && strings.Contains(fmt.Sprint(crs.Object["spec"]), "cloudflare-api-token") {
+	if err == nil && ownedByForge(crs) && strings.Contains(fmt.Sprint(crs.Object["spec"]), "cloudflare-api-token") {
 		if err := k.client.Delete(ctx, crs); client.IgnoreNotFound(err) != nil {
 			return fmt.Errorf("removing the ClusterResourceSet cloudflare: %w", err)
 		}
@@ -243,7 +266,7 @@ func (k *Kube) removeLegacyCloudflare(ctx context.Context) error {
 	}
 	secret := &corev1.Secret{}
 	err = k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: "cloudflare-api-token"}, secret)
-	if err == nil && secret.Type == "addons.cluster.x-k8s.io/resource-set" {
+	if err == nil && ownedByForge(secret) && secret.Type == "addons.cluster.x-k8s.io/resource-set" {
 		if err := k.client.Delete(ctx, secret); client.IgnoreNotFound(err) != nil {
 			return fmt.Errorf("removing the Secret cloudflare-api-token: %w", err)
 		}
@@ -266,7 +289,7 @@ func (k *Kube) removeAddon(ctx context.Context, name, chart string) error {
 	if err != nil {
 		return fmt.Errorf("reading HelmChartProxy %s: %w", name, err)
 	}
-	if str(u, "spec", "chartName") != chart || u.GetDeletionTimestamp() != nil {
+	if str(u, "spec", "chartName") != chart || !ownedByForge(u) || u.GetDeletionTimestamp() != nil {
 		return nil
 	}
 	if err := k.client.Delete(ctx, u); err != nil && !apierrors.IsNotFound(err) {

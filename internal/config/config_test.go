@@ -11,8 +11,9 @@ import (
 )
 
 func TestExampleIsValid(t *testing.T) {
-	// The example's Cloudflare solver needs its token.
+	// The example's Cloudflare solver and NetBird need their tokens.
 	t.Setenv("ACME_DNS01_API_TOKEN", "token")
+	t.Setenv("NETBIRD_API_KEY", "nbp_key")
 	cfg, err := Load("../../config.example.yaml")
 	if err != nil {
 		t.Fatalf("config.example.yaml: %v", err)
@@ -222,6 +223,27 @@ func TestDNSServer(t *testing.T) {
 	}
 	if cfg.DNSServer() {
 		t.Error("without a zone there is nothing to answer")
+	}
+}
+
+func TestNetBirdEnabled(t *testing.T) {
+	if _, err := load(t, "netbird:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "netbird.enabled needs") {
+		t.Errorf("enabled without a key should be refused, got %v", err)
+	}
+	t.Setenv("NETBIRD_API_KEY", "nbp_key")
+	cfg, err := load(t, "domain: example.org\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.NetBirdEnabled() || cfg.OIDCDiscoveryPublic() {
+		t.Error("a key alone doesn't turn NetBird on")
+	}
+	cfg, err = load(t, "domain: example.org\nnetbird:\n  enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.NetBirdEnabled() || !cfg.OIDCDiscoveryPublic() {
+		t.Error("enabled with a key turns NetBird on, and OIDC discovery public")
 	}
 }
 

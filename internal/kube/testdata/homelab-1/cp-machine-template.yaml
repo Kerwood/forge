@@ -2,6 +2,8 @@ apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
 kind: ProxmoxMachineTemplate
 metadata:
   name: homelab-1-cp
+  labels:
+    app.kubernetes.io/managed-by: forge
 spec:
   template:
     spec:

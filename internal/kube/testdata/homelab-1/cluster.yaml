@@ -5,6 +5,7 @@ metadata:
   labels:
     cni: cilium
     forge/slot: "1"
+    app.kubernetes.io/managed-by: forge
   annotations:
     forge/lb-cidr: 10.0.97.0/24
     forge/gateway-ip: 10.0.97.1

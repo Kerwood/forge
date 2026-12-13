@@ -88,6 +88,7 @@ func TestRenderAddonsGatewayTLS(t *testing.T) {
 func TestRenderAddonsNetBird(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.NetBird.APIKey = `nbp_key"with: yaml`
+	cfg.NetBird.Enabled = true
 	objs, err := RenderAddons(cfg)
 	if err != nil {
 		t.Fatal(err)

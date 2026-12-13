@@ -215,6 +215,8 @@ stringData:
     metadata:
       name: acme-dns01
       namespace: [[ gatewayNamespace ]]
+      labels:
+        app.kubernetes.io/managed-by: forge
     stringData:
       [[- range $key, $value := .ACME.Credentials ]]
       [[ $key ]]: [[ quote $value ]]
@@ -235,7 +237,7 @@ spec:
     - kind: Secret
       name: acme-dns01
 [[- end ]]
-[[- if .NetBird.APIKey ]]
+[[- if .NetBirdEnabled ]]
 ---
 # The NetBird API key, as manifests the ClusterResourceSet below applies in
 # every cluster. This keeps the key out of the HelmChartProxy values.
@@ -256,6 +258,8 @@ stringData:
     metadata:
       name: netbird-mgmt-api-key
       namespace: netbird
+      labels:
+        app.kubernetes.io/managed-by: forge
     stringData:
       NB_API_KEY: [[ quote .NetBird.APIKey ]]
 ---

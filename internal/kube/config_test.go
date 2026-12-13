@@ -11,8 +11,9 @@ import (
 // from it.
 func testConfig(t *testing.T) config.Config {
 	t.Helper()
-	// The example's Cloudflare solver needs its token.
+	// The example's Cloudflare solver and NetBird need their tokens.
 	t.Setenv("ACME_DNS01_API_TOKEN", "token")
+	t.Setenv("NETBIRD_API_KEY", "nbp_key")
 	cfg, err := config.Load("../../config.example.yaml")
 	if err != nil {
 		t.Fatal(err)

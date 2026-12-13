@@ -48,9 +48,11 @@ type ClusterView struct {
 	Hubble     HubbleView
 	HubbleHost string
 	// OIDC is the OIDC discovery add-on, see issuer.go.
-	OIDC   OIDCView
-	Phase  string
-	Status Status
+	OIDC OIDCView
+	// NetBird is whether the NetBird proxy operator is turned on in Forge.
+	NetBird bool
+	Phase   string
+	Status  Status
 	// Message explains a status that isn't Ready.
 	Message  string
 	Endpoint string
@@ -312,8 +314,12 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 		Addon:       readAddon("OIDC Discovery", oidcDiscoveryRelease),
 	}
 	for _, n := range addonNames {
-		// OIDC discovery is only listed when the cluster has it.
+		// OIDC discovery is only listed when the cluster has it, and the
+		// NetBird proxy operator when it is turned on, or still installed.
 		if n.release == oidcDiscoveryRelease && !v.OIDC.Enabled && !v.OIDC.Addon.Installed {
+			continue
+		}
+		if n.release == "netbird-proxy-operator" && !k.config.NetBirdEnabled() && releases[n.release] == nil {
 			continue
 		}
 		a := readAddon(n.name, n.release)
@@ -337,7 +343,8 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 	if z := k.config.DNS.Zone; z != "" {
 		v.DemoHost = DemoHost(v.Name, z)
 	}
-	if d := k.config.NetBird.ProxyDomain; d != "" {
+	v.NetBird = k.config.NetBirdEnabled()
+	if d := k.config.NetBird.ProxyDomain; d != "" && v.NetBird {
 		v.DemoDomain = "whoami-" + v.Name + "." + d
 	}
 	for i := range v.Machines {

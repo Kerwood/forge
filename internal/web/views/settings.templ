@@ -30,7 +30,7 @@ type secret struct {
 
 func secrets(c config.Config) []secret {
 	return []secret{
-		{"NETBIRD_API_KEY", "Installs the NetBird add-ons in every cluster.", c.NetBird.APIKey != ""},
+		{"NETBIRD_API_KEY", "A NetBird service user's token, for netbird.enabled.", c.NetBird.APIKey != ""},
 		{config.ACMECredentialsPrefix + "*", acmeCredentialsUse(c), len(c.ACME.Credentials) > 0},
 	}
 }
@@ -90,15 +90,15 @@ func tlsSubs(c config.Config) []string {
 }
 
 func netbirdValue(c config.Config) string {
-	if c.NetBird.APIKey == "" {
+	if !c.NetBirdEnabled() {
 		return "Off"
 	}
 	return "On"
 }
 
 func netbirdSubs(c config.Config) []string {
-	if c.NetBird.APIKey == "" {
-		return []string{"Set NETBIRD_API_KEY to install the NetBird add-ons."}
+	if !c.NetBirdEnabled() {
+		return []string{"Set netbird.enabled to install the NetBird proxy operator, which publishes Services and OIDC discovery publicly."}
 	}
 	url := c.NetBird.ManagementURL
 	if url == "" {

@@ -273,23 +273,27 @@ templ DemoDialogBody(name string, c *kube.ClusterView) {
 		@demoCheckbox("gateway", "Cilium Gateway", "A Gateway of its own, on its own LoadBalancer IP, over plain HTTP.", !d.Deployed || d.Gateway, true, "")
 		{{ defaultGateway := defaultGatewayReady(c) }}
 		@demoCheckbox("defaultgateway", "Default Gateway", defaultGatewayHelp(c), defaultGateway && (!d.Deployed || d.DefaultGateway), defaultGateway, "")
-		// The domain is only used for the NetBird proxy, so the checkbox
-		// enables and disables it, see static/console.js.
-		@demoCheckbox("netbird", "NetBird Proxy", netbirdHelp(netbird), netbirdChecked, netbird, "demo-domain")
-		<div class="grid gap-2">
-			@label.Label(label.Props{For: "demo-domain"}) {
-				Domain
-			}
-			@input.Input(input.Props{
-				ID:          "demo-domain",
-				Name:        "domain",
-				Value:       domain,
-				Placeholder: "whoami.example.com",
-				Disabled:    !netbirdChecked,
-				Attributes:  templ.Attributes{"autocomplete": "off", "spellcheck": "false"},
-			})
-			<p class="text-xs text-muted-foreground">For the NetBird Proxy: a domain it serves.</p>
-		</div>
+		// Only with NetBird turned on in Forge, or while the test still uses
+		// it, so it can be taken off.
+		if c.NetBird || d.NetBird {
+			// The domain is only used for the NetBird proxy, so the checkbox
+			// enables and disables it, see static/console.js.
+			@demoCheckbox("netbird", "NetBird Proxy", netbirdHelp(netbird), netbirdChecked, netbird, "demo-domain")
+			<div class="grid gap-2">
+				@label.Label(label.Props{For: "demo-domain"}) {
+					Domain
+				}
+				@input.Input(input.Props{
+					ID:          "demo-domain",
+					Name:        "domain",
+					Value:       domain,
+					Placeholder: "whoami.example.com",
+					Disabled:    !netbirdChecked,
+					Attributes:  templ.Attributes{"autocomplete": "off", "spellcheck": "false"},
+				})
+				<p class="text-xs text-muted-foreground">For the NetBird Proxy: a domain it serves.</p>
+			</div>
+		}
 		<div id="demo-error"></div>
 	</form>
 	@alertdialog.Footer() {
