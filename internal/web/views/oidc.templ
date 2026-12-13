@@ -1,7 +1,6 @@
 package views
 
 import (
-	"fmt"
 
 	"github.com/kerwood/forge/components/alertdialog"
 	"github.com/kerwood/forge/components/button"
@@ -41,7 +40,7 @@ templ OIDCAction(name string, c *kube.ClusterView) {
 	if oidcShown(c) {
 		@toolbarButton(oidcHint(c), oidcHint(c) != "", oidcDialogTrigger(name), icon.KeyRound(iconStart())) {
 			if c.OIDC.Enabled {
-				Disable OIDC
+				OIDC
 			} else {
 				Enable OIDC
 			}
@@ -76,6 +75,13 @@ templ oidcLine(c *kube.ClusterView) {
 					OIDC Endpoint
 					@icon.ArrowUpRight(icon.Props{Size: 12})
 				</a>
+				if o.Public {
+					// Also on the NetBird proxy, without login.
+					<span class={ "inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none " + tone("busy") } title="Public through NetBird, without login">
+						@icon.Globe(icon.Props{Size: 10})
+						NetBird
+					</span>
+				}
 			}
 		</p>
 	}
@@ -107,48 +113,64 @@ templ OIDCDialogBody(name string, c *kube.ClusterView) {
 	@alertdialog.Header() {
 		@alertdialog.Title() {
 			if o.Enabled {
-				Disable OIDC discovery?
+				OIDC discovery
 			} else {
 				Enable OIDC discovery?
 			}
 		}
 		@alertdialog.Description() {
 			if o.Enabled {
-				This stops publishing the signing keys of { name }'s service account tokens.
-				Cloud providers that trust its tokens with workload identity federation will
-				stop accepting new ones once they no longer have the keys cached.
-			} else if o.Public {
-				Publishes the signing keys of { name }'s service account tokens, so cloud
-				providers can trust them with workload identity federation. It is public,
-				through NetBird without login. Takes a minute or two.
+				The signing keys of { name }'s service account tokens are published
+				if o.Public {
+					on your network, and publicly through NetBird.
+				} else {
+					on your network.
+				}
+				Disabling it stops that: cloud providers that trust its tokens stop
+				accepting new ones once they no longer have the keys cached.
 			} else {
-				Publishes the signing keys of { name }'s service account tokens, for workload
-				identity federation. Only on your network, since Forge has no NetBird proxy
-				domain over the zone. Takes a minute or two.
+				Publishes the signing keys of { name }'s service account tokens on its
+				default Gateway, on your network, for workload identity federation. Takes a
+				minute or two.
 			}
 		}
-		if !o.Enabled && o.Issuer != "" {
+		if o.Issuer != "" {
 			@alertdialog.Description() {
 				The issuer is <span class="font-mono text-foreground">{ o.Issuer }</span>.
 			}
 		}
 	}
-	<form id="oidc-form" hx-post={ clusterURL(name) + "/oidc" } hx-target="#oidc-error" hx-disabled-elt="#oidc-submit">
-		<input type="hidden" name="enable" value={ fmt.Sprint(!o.Enabled) }/>
+	<form id="oidc-form" class="grid gap-3" hx-post={ clusterURL(name) + "/oidc" } hx-target="#oidc-error" hx-disabled-elt="#oidc-actions button[type=submit]">
+		if o.PublicAvailable {
+			<label class="flex items-start gap-3">
+				<input type="checkbox" name="public" class="mt-0.5 size-4 accent-primary" checked?={ o.Public }/>
+				<span class="grid gap-0.5">
+					<span class="text-sm font-medium">Public through NetBird</span>
+					<span class="text-xs text-muted-foreground">Also on the NetBird proxy, without login, so cloud providers can fetch the keys.</span>
+				</span>
+			</label>
+		}
 		<div id="oidc-error"></div>
 	</form>
 	@alertdialog.Footer() {
-		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(oidcDialogID)}) {
-			Cancel
-		}
-		if o.Enabled {
-			@button.Button(button.Props{ID: "oidc-submit", Type: button.TypeSubmit, Form: "oidc-form", Variant: button.VariantDestructive}) {
-				Disable OIDC
+		<div id="oidc-actions" class="contents">
+			@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.CloseFor(oidcDialogID)}) {
+				Cancel
 			}
-		} else {
-			@button.Button(button.Props{ID: "oidc-submit", Type: button.TypeSubmit, Form: "oidc-form"}) {
-				Enable OIDC
+			if o.Enabled {
+				@button.Button(button.Props{Type: button.TypeSubmit, Form: "oidc-form", Variant: button.VariantDestructive, Attributes: templ.Attributes{"name": "enable", "value": "false"}}) {
+					Disable OIDC
+				}
+				if o.PublicAvailable {
+					@button.Button(button.Props{Type: button.TypeSubmit, Form: "oidc-form", Attributes: templ.Attributes{"name": "enable", "value": "true"}}) {
+						Save
+					}
+				}
+			} else {
+				@button.Button(button.Props{Type: button.TypeSubmit, Form: "oidc-form", Attributes: templ.Attributes{"name": "enable", "value": "true"}}) {
+					Enable OIDC
+				}
 			}
-		}
+		</div>
 	}
 }

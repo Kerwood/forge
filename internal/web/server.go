@@ -294,7 +294,8 @@ func (s *Server) oidcForm(w http.ResponseWriter, r *http.Request) {
 func (s *Server) setOIDC(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	on := r.FormValue("enable") == "true"
-	if err := s.kube.SetOIDCDiscovery(r.Context(), name, on); err != nil {
+	public := r.FormValue("public") != ""
+	if err := s.kube.SetOIDCDiscovery(r.Context(), name, on, public); err != nil {
 		var refused *kube.ScaleError
 		if !errors.As(err, &refused) {
 			s.log.Error(err, "setting OIDC discovery", "cluster", name)
@@ -302,7 +303,7 @@ func (s *Server) setOIDC(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, views.ScaleError(err.Error()))
 		return
 	}
-	s.log.Info("setting OIDC discovery", "cluster", name, "on", on)
+	s.log.Info("setting OIDC discovery", "cluster", name, "on", on, "public", public)
 	s.closeDialog(w, views.OIDCDialogID)
 }
 

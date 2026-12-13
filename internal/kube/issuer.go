@@ -20,13 +20,16 @@ import (
 // it in a running cluster would make every token it signed so far invalid.
 //
 // The OIDC discovery add-on publishes the issuer: the capi-oidc-discovery
-// chart, on the default Gateway for the cluster's network, and without login
-// on the NetBird reverse proxy for the cloud providers. A cluster has it while
-// it has OIDCDiscoveryLabel, which the add-on's HelmChartProxy selects.
+// chart, on the default Gateway for the cluster's network. A cluster has it
+// while it has OIDCDiscoveryLabel, which the add-on's HelmChartProxy selects.
+// With OIDCPublicAnnotation "true", it is also public, without login, on the
+// NetBird reverse proxy, for cloud providers: each cluster chooses, when
+// Forge's NetBird settings allow it, see Config.OIDCPublicAvailable.
 
 const (
-	IssuerAnnotation   = "forge/sa-issuer"
-	OIDCDiscoveryLabel = "forge/oidc-discovery"
+	IssuerAnnotation     = "forge/sa-issuer"
+	OIDCDiscoveryLabel   = "forge/oidc-discovery"
+	OIDCPublicAnnotation = "forge/oidc-public"
 	// oidcDiscoveryRelease is the add-on's release name and namespace.
 	oidcDiscoveryRelease = "oidc-discovery"
 )
@@ -54,6 +57,9 @@ type OIDCView struct {
 	Enabled bool
 	// Public is true when it is also published through NetBird.
 	Public bool
+	// PublicAvailable is true when Forge's settings allow publishing it
+	// through NetBird.
+	PublicAvailable bool
 	// Unavailable says why the add-on can't be turned on, or is "".
 	Unavailable string
 	// Addon is the add-on's release, see Addon.
@@ -86,8 +92,9 @@ func (k *Kube) oidcUnavailable(name string, annotations map[string]string) strin
 	}
 }
 
-// SetOIDCDiscovery turns the OIDC discovery add-on on or off in a cluster.
-func (k *Kube) SetOIDCDiscovery(ctx context.Context, cluster string, on bool) error {
+// SetOIDCDiscovery turns the OIDC discovery add-on on or off in a cluster,
+// and whether it is public through NetBird.
+func (k *Kube) SetOIDCDiscovery(ctx context.Context, cluster string, on, public bool) error {
 	c := newObject(ClusterGVK)
 	if err := k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: cluster}, c); err != nil {
 		return fmt.Errorf("reading the cluster: %w", err)
@@ -98,10 +105,42 @@ func (k *Kube) SetOIDCDiscovery(ctx context.Context, cluster string, on bool) er
 	if why := k.oidcUnavailable(cluster, c.GetAnnotations()); on && why != "" {
 		return &ScaleError{why}
 	}
-	value := `"true"`
-	if !on {
-		value = "null"
+	if on && public && !k.config.OIDCPublicAvailable() {
+		return &ScaleError{"Forge's NetBird settings don't allow public endpoints: it needs netbird.enabled, and a proxy domain over the DNS zone."}
 	}
-	patch := fmt.Appendf(nil, `{"metadata":{"labels":{%q:%s}}}`, OIDCDiscoveryLabel, value)
+	label, publicValue := `"true"`, fmt.Sprintf("%q", fmt.Sprint(public))
+	if !on {
+		label, publicValue = "null", "null"
+	}
+	patch := fmt.Appendf(nil, `{"metadata":{"labels":{%q:%s},"annotations":{%q:%s}}}`,
+		OIDCDiscoveryLabel, label, OIDCPublicAnnotation, publicValue)
 	return k.client.Patch(ctx, c, client.RawPatch(types.MergePatchType, patch))
+}
+
+// markPublicOIDC keeps clusters that had OIDC discovery public before each
+// cluster chose: they get OIDCPublicAnnotation "true", once, when Forge's
+// settings publish it. A cluster that chose has the annotation already.
+func (k *Kube) markPublicOIDC(ctx context.Context) error {
+	if !k.config.OIDCPublicAvailable() {
+		return nil
+	}
+	list := newList(ClusterGVK)
+	if err := k.client.List(ctx, list, client.InNamespace(k.config.Namespace)); err != nil {
+		return fmt.Errorf("listing clusters: %w", err)
+	}
+	for i := range list.Items {
+		c := &list.Items[i]
+		if c.GetLabels()[OIDCDiscoveryLabel] != "true" {
+			continue
+		}
+		if _, set := c.GetAnnotations()[OIDCPublicAnnotation]; set {
+			continue
+		}
+		patch := fmt.Appendf(nil, `{"metadata":{"annotations":{%q:"true"}}}`, OIDCPublicAnnotation)
+		if err := k.client.Patch(ctx, c, client.RawPatch(types.MergePatchType, patch)); err != nil {
+			return fmt.Errorf("keeping OIDC discovery public on %s: %w", c.GetName(), err)
+		}
+		k.log.Info("OIDC discovery stays public, as before", "cluster", c.GetName())
+	}
+	return nil
 }

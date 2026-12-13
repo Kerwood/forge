@@ -92,7 +92,27 @@ templ NewClusterForm(f FormData) {
 						@textField(f, "workerDiskGB", "Worker disk (GB)", "number", "", f.Config.Workers.Default.DiskGB, f.Config.Workers.MaxDiskGB)
 					</div>
 					if f.Config.DNS.Zone != "" {
-						@demoCheckbox("oidcDiscovery", "OIDC discovery", oidcFormHelp(f), f.Values["oidcDiscovery"] != "", true, "")
+						<div class="grid gap-3">
+							// Public needs OIDC discovery, so the first box enables the
+							// second, see static/console.js.
+							@demoCheckbox("oidcDiscovery", "OIDC discovery", oidcFormHelp(f), f.Values["oidcDiscovery"] != "", true, oidcPublicToggle(f))
+							if f.Config.OIDCPublicAvailable() {
+								<label class="ml-7 flex items-start gap-3">
+									<input
+										id="oidcPublic"
+										type="checkbox"
+										name="oidcPublic"
+										class="mt-0.5 size-4 accent-primary"
+										checked?={ f.Values["oidcPublic"] != "" }
+										disabled?={ f.Values["oidcDiscovery"] == "" }
+									/>
+									<span class="grid gap-0.5">
+										<span class="text-sm font-medium">Public through NetBird</span>
+										<span class="text-xs text-muted-foreground">Also publishes it on the NetBird proxy, without login, so cloud providers can fetch the keys.</span>
+									</span>
+								</label>
+							}
+						</div>
 					}
 				}
 			}
@@ -158,10 +178,15 @@ func nodeSubnet(c config.Config) string {
 
 // oidcFormHelp explains the OIDC discovery checkbox.
 func oidcFormHelp(f FormData) string {
-	where := "on your network"
-	if f.Config.OIDCDiscoveryPublic() {
-		where = "publicly, through NetBird without login"
-	}
 	return "Publishes the service account issuer https://oidc.<name>." + f.Config.DNS.Zone +
-		" " + where + ", for workload identity federation. Can be turned on and off later."
+		" on the cluster's default Gateway, on your network, for workload identity federation. Can be changed later."
+}
+
+// oidcPublicToggle is the ID of the public checkbox, which the OIDC checkbox
+// enables, or "" without one.
+func oidcPublicToggle(f FormData) string {
+	if f.Config.OIDCPublicAvailable() {
+		return "oidcPublic"
+	}
+	return ""
 }

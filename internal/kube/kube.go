@@ -100,6 +100,9 @@ func (k *Kube) Start(ctx context.Context) error {
 	if err := k.migrateLegacyKeys(ctx); err != nil {
 		return fmt.Errorf("migrating capi-console keys: %w", err)
 	}
+	if err := k.markPublicOIDC(ctx); err != nil {
+		return err
+	}
 	if err := k.addGatewayAnnotations(ctx); err != nil {
 		return fmt.Errorf("adding the gateway annotations: %w", err)
 	}

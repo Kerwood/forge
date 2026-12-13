@@ -236,14 +236,14 @@ func TestNetBirdEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.NetBirdEnabled() || cfg.OIDCDiscoveryPublic() {
+	if cfg.NetBirdEnabled() || cfg.OIDCPublicAvailable() {
 		t.Error("a key alone doesn't turn NetBird on")
 	}
 	cfg, err = load(t, "domain: example.org\nnetbird:\n  enabled: true\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.NetBirdEnabled() || !cfg.OIDCDiscoveryPublic() {
+	if !cfg.NetBirdEnabled() || !cfg.OIDCPublicAvailable() {
 		t.Error("enabled with a key turns NetBird on, and OIDC discovery public")
 	}
 }

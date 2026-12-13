@@ -176,19 +176,23 @@ spec:
       createNamespace: true
   valuesTemplate: |
     hostname: oidc.{{ .Cluster.metadata.name }}.[[ .DNS.Zone ]]
-    [[- if .OIDCDiscoveryPublic ]]
+    [[- if .OIDCPublicAvailable ]]
+    {{- if eq (index .Cluster.metadata.annotations "forge/oidc-public") "true" }}
     netbird:
       enabled: true
       [[- with .NetBird.OIDCDiscovery.Restrictions ]]
       accessRestrictions:
         [[- yaml . 8 ]]
       [[- end ]]
+    {{- end }}
     [[- end ]]
     k8s-jwks-proxy:
-      [[- if .OIDCDiscoveryPublic ]]
+      [[- if .OIDCPublicAvailable ]]
+      {{- if eq (index .Cluster.metadata.annotations "forge/oidc-public") "true" }}
       # The NetBird proxy operator exposes LoadBalancer Services.
       service:
         type: LoadBalancer
+      {{- end }}
       [[- end ]]
       httpRoute:
         enabled: true

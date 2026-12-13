@@ -22,6 +22,10 @@ metadata:
     forge/gateway-ip: {{ .Slot.GatewayIP }}
     forge/lb-start: {{ .Slot.ServicesStart }}
     forge/lb-stop: {{ .Slot.ServicesStop }}
+    {{- if .OIDCDiscovery }}
+    # Whether OIDC discovery is also public through NetBird, see issuer.go.
+    forge/oidc-public: "{{ .OIDCPublic }}"
+    {{- end }}
     {{- with .ServiceAccountIssuer }}
     # The service account issuer the control plane gets, see issuer.go.
     forge/sa-issuer: {{ . }}

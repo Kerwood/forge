@@ -1,8 +1,10 @@
 package kube
 
 import (
+	"sigs.k8s.io/yaml"
 	"strings"
 	"testing"
+	"text/template"
 
 	"github.com/kerwood/forge/internal/config"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -109,5 +111,84 @@ func TestOIDCDiscoveryForm(t *testing.T) {
 	cfg.DNS.Zone = ""
 	if _, errs := form("on"); errs["oidcDiscovery"] == "" {
 		t.Error("needs a zone")
+	}
+}
+
+// The add-on's values for each cluster, rendered the way the add-on
+// provider does: public through NetBird only with the cluster's annotation.
+func TestOIDCValuesPerCluster(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.NetBird.APIKey, cfg.NetBird.Enabled = "nbp_key", true
+	objs, err := RenderAddons(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tmpl string
+	for _, u := range objs {
+		if u.GetKind() == "HelmChartProxy" && u.GetName() == "oidc-discovery" {
+			tmpl, _, _ = unstructured.NestedString(u.Object, "spec", "valuesTemplate")
+		}
+	}
+	render := func(annotations map[string]any) map[string]any {
+		var b strings.Builder
+		data := map[string]any{"Cluster": map[string]any{"metadata": map[string]any{"name": "kiwi", "annotations": annotations}}}
+		if err := template.Must(template.New("v").Parse(tmpl)).Execute(&b, data); err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]any
+		if err := yaml.Unmarshal([]byte(b.String()), &v); err != nil {
+			t.Fatalf("%v\n%s", err, b.String())
+		}
+		return v
+	}
+	public := render(map[string]any{OIDCPublicAnnotation: "true"})
+	if nb, _ := public["netbird"].(map[string]any); nb["enabled"] != true {
+		t.Errorf("public: want NetBird, got %v", public)
+	}
+	if svc, _, _ := unstructured.NestedString(public, "k8s-jwks-proxy", "service", "type"); svc != "LoadBalancer" {
+		t.Errorf("public: want a LoadBalancer Service, got %q", svc)
+	}
+	for _, a := range []map[string]any{{OIDCPublicAnnotation: "false"}, {}} {
+		v := render(a)
+		if _, ok := v["netbird"]; ok {
+			t.Errorf("%v: want no NetBird, got %v", a, v)
+		}
+		if _, ok, _ := unstructured.NestedMap(v, "k8s-jwks-proxy", "service"); ok {
+			t.Errorf("%v: want the default Service", a)
+		}
+		if host, _, _ := unstructured.NestedStringSlice(v, "k8s-jwks-proxy", "httpRoute", "hostnames"); len(host) != 1 || host[0] != "oidc.kiwi.k8s.example.org" {
+			t.Errorf("%v: the Gateway route stays, got %v", a, host)
+		}
+	}
+}
+
+func TestOIDCPublicForm(t *testing.T) {
+	cfg := testConfig(t)
+	form := func(fields map[string]string) (Params, FormErrors) {
+		return ParseForm(cfg, testVersions, func(k string) string {
+			if v, ok := fields[k]; ok {
+				return v
+			}
+			return homelab1Form(k)
+		})
+	}
+	if _, errs := form(map[string]string{"oidcDiscovery": "on", "oidcPublic": "on"}); errs["oidcPublic"] == "" {
+		t.Error("public without NetBird should be refused")
+	}
+	cfg.NetBird.APIKey, cfg.NetBird.Enabled = "nbp_key", true
+	p, errs := form(map[string]string{"oidcDiscovery": "on", "oidcPublic": "on"})
+	if len(errs) > 0 || !p.OIDCDiscovery || !p.OIDCPublic {
+		t.Errorf("got %+v, %v", p, errs)
+	}
+	if p, _ := form(map[string]string{"oidcPublic": "on"}); p.OIDCPublic {
+		t.Error("public needs OIDC discovery")
+	}
+	p.Slot, _ = SlotFor(cfg, 1)
+	objs, err := Render(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := objs[0].GetAnnotations()[OIDCPublicAnnotation]; objs[0].GetKind() != "Cluster" || a != "true" {
+		t.Errorf("the Cluster's %s: %q", OIDCPublicAnnotation, a)
 	}
 }

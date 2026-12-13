@@ -486,10 +486,11 @@ func (c Config) NetBirdEnabled() bool {
 	return c.NetBird.Enabled && c.NetBird.APIKey != ""
 }
 
-// OIDCDiscoveryPublic reports whether the OIDC discovery add-on also
-// publishes the issuer through the NetBird reverse proxy: that needs the
-// NetBird add-ons, and a proxy domain the issuer's hostnames are under.
-func (c Config) OIDCDiscoveryPublic() bool {
+// OIDCPublicAvailable reports whether a cluster's OIDC discovery endpoints
+// can also be published through the NetBird reverse proxy, which each cluster
+// chooses: that needs the NetBird proxy operator, and a proxy domain the
+// issuer's hostnames are under.
+func (c Config) OIDCPublicAvailable() bool {
 	d := c.NetBird.ProxyDomain
 	return c.NetBirdEnabled() && d != "" && c.DNS.Zone != "" &&
 		(c.DNS.Zone == d || strings.HasSuffix(c.DNS.Zone, "."+d))

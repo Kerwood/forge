@@ -307,11 +307,12 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 		ciliumReadyAt = conditionTime(h, "Ready")
 	}
 	v.OIDC = OIDCView{
-		Issuer:      c.GetAnnotations()[IssuerAnnotation],
-		Enabled:     c.GetLabels()[OIDCDiscoveryLabel] == "true",
-		Public:      k.config.OIDCDiscoveryPublic(),
-		Unavailable: k.oidcUnavailable(v.Name, c.GetAnnotations()),
-		Addon:       readAddon("OIDC Discovery", oidcDiscoveryRelease),
+		Issuer:          c.GetAnnotations()[IssuerAnnotation],
+		Enabled:         c.GetLabels()[OIDCDiscoveryLabel] == "true",
+		Public:          k.config.OIDCPublicAvailable() && c.GetAnnotations()[OIDCPublicAnnotation] == "true",
+		PublicAvailable: k.config.OIDCPublicAvailable(),
+		Unavailable:     k.oidcUnavailable(v.Name, c.GetAnnotations()),
+		Addon:           readAddon("OIDC Discovery", oidcDiscoveryRelease),
 	}
 	for _, n := range addonNames {
 		// OIDC discovery is only listed when the cluster has it, and the

@@ -37,4 +37,13 @@ func TestOIDCLine(t *testing.T) {
 	if !strings.Contains(b.String(), `href="`+issuer+`/.well-known/openid-configuration"`) || !strings.Contains(b.String(), "public through NetBird") {
 		t.Errorf("the link should open the discovery document, with the issuer on hover: %s", b.String())
 	}
+	const badge = `title="Public through NetBird, without login"`
+	if !strings.Contains(b.String(), badge) {
+		t.Errorf("a public endpoint has the NetBird badge: %s", b.String())
+	}
+	b.Reset()
+	oidcLine(&kube.ClusterView{OIDC: kube.OIDCView{Issuer: issuer, Enabled: true, Addon: ready}}).Render(context.Background(), &b)
+	if strings.Contains(b.String(), badge) {
+		t.Errorf("an endpoint on the network only has no NetBird badge: %s", b.String())
+	}
 }

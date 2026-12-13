@@ -76,8 +76,10 @@ type Params struct {
 	Workers              int
 	WorkerSize           config.MachineSize
 	Slot                 Slot
-	// OIDCDiscovery installs the OIDC discovery add-on, see issuer.go.
+	// OIDCDiscovery installs the OIDC discovery add-on, and OIDCPublic also
+	// publishes it through NetBird, see issuer.go.
 	OIDCDiscovery bool
+	OIDCPublic    bool
 
 	Config config.Config
 }
@@ -124,6 +126,12 @@ func ParseForm(cfg config.Config, offered []string, get func(string) string) (Pa
 			errs["oidcDiscovery"] = "Needs a DNS zone in Forge's settings."
 		}
 		p.OIDCDiscovery = true
+		if get("oidcPublic") != "" {
+			if !cfg.OIDCPublicAvailable() {
+				errs["oidcPublic"] = "Needs NetBird in Forge's settings, with a proxy domain over the DNS zone."
+			}
+			p.OIDCPublic = true
+		}
 	}
 	if !slices.Contains(offered, p.KubernetesVersion) {
 		errs["kubernetesVersion"] = "Pick one of the offered versions."
