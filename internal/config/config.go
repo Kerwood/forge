@@ -323,24 +323,60 @@ func (c Config) DNSServer() bool {
 }
 
 // ACME is how the default Gateways get their certificates: from an ACME
-// server, Let's Encrypt by default, with a DNS-01 challenge through
-// Cloudflare. Only with a Cloudflare API token, in the CLOUDFLARE_API_TOKEN
-// environment variable: then the Gateways serve HTTPS, and redirect HTTP to
-// it.
+// server, Let's Encrypt by default, with a DNS-01 challenge through any DNS
+// provider cert-manager supports. With DNS01 set, the Gateways serve HTTPS,
+// and redirect HTTP to it.
 type ACME struct {
 	// The ACME server, like Let's Encrypt's staging server while testing.
 	Server string `json:"server"`
 	// An email for the ACME account. Optional.
 	Email string `json:"email"`
-	// From CLOUDFLARE_API_TOKEN: Zone > DNS > Edit and Zone > Zone > Read,
-	// for the DNS zone's domain.
-	CloudflareAPIToken string `json:"-"`
+	// The DNS-01 solver, as cert-manager's Issuer takes it, like
+	// {cloudflare: {apiTokenSecretRef: {name: acme-dns01, key: api-token}}}.
+	// Forge doesn't read it, it goes to the capi-gateway chart as is.
+	DNS01 map[string]any `json:"dns01,omitempty"`
+	// Credentials are the keys of the Secret acme-dns01, which Forge puts in
+	// each cluster for DNS01 to refer to. They come from the environment
+	// variables ACME_DNS01_<KEY>: ACME_DNS01_API_TOKEN is the key api-token.
+	Credentials map[string]string `json:"-"`
 }
 
-// TLS reports whether the Gateways serve HTTPS: they need a hostname, and a
-// token to prove the domain is ours.
+// ACMECredentialsPrefix starts the environment variables with the DNS
+// provider's credentials.
+const ACMECredentialsPrefix = "ACME_DNS01_"
+
+// acmeCredentials reads the ACME_DNS01_<KEY> variables, like
+// ACME_DNS01_API_TOKEN, as keys like api-token.
+func acmeCredentials(environ []string) map[string]string {
+	out := map[string]string{}
+	for _, kv := range environ {
+		name, value, ok := strings.Cut(kv, "=")
+		if !ok || !strings.HasPrefix(name, ACMECredentialsPrefix) || len(name) == len(ACMECredentialsPrefix) {
+			continue
+		}
+		key := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(name, ACMECredentialsPrefix), "_", "-"))
+		out[key] = value
+	}
+	return out
+}
+
+// DNS01Provider is the DNS provider of the solver, like cloudflare, or "".
+func (a ACME) DNS01Provider() string {
+	var names []string
+	for k := range a.DNS01 {
+		// Solver options that aren't a provider.
+		if k != "cnameStrategy" {
+			names = append(names, k)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
+// GatewayTLS reports whether the Gateways serve HTTPS: they need a hostname,
+// and a DNS-01 solver to prove the domain is ours.
 func (c Config) GatewayTLS() bool {
-	return c.DNS.Zone != "" && c.ACME.CloudflareAPIToken != ""
+	return c.DNS.Zone != "" && len(c.ACME.DNS01) > 0
 }
 
 // OIDCDiscoveryPublic reports whether the OIDC discovery add-on also
@@ -409,7 +445,7 @@ func Default() Config {
 		Charts: Charts{
 			Cilium:               Chart{Repo: kerwoodCharts, Name: "capi-cilium", Version: "1.0.5"},
 			CertManager:          Chart{Repo: "https://charts.jetstack.io", Name: "cert-manager", Version: "v1.21.3"},
-			Gateway:              Chart{Repo: kerwoodCharts, Name: "capi-gateway", Version: "1.0.2"},
+			Gateway:              Chart{Repo: kerwoodCharts, Name: "capi-gateway", Version: "1.1.0"},
 			OIDCDiscovery:        Chart{Repo: kerwoodCharts, Name: "capi-oidc-discovery", Version: "1.0.0"},
 			NetBirdProxyOperator: Chart{Repo: kerwoodCharts, Name: "netbird-proxy-operator", Version: "0.1.2"},
 		},
@@ -437,7 +473,7 @@ func Default() Config {
 func Load(path string) (Config, error) {
 	cfg := Default()
 	cfg.NetBird.APIKey = os.Getenv("NETBIRD_API_KEY")
-	cfg.ACME.CloudflareAPIToken = os.Getenv("CLOUDFLARE_API_TOKEN")
+	cfg.ACME.Credentials = acmeCredentials(os.Environ())
 	if path == "" {
 		return cfg, errors.New("config: no config file, start Forge with -config <file>, see config.example.yaml")
 	}
@@ -551,11 +587,18 @@ func (c Config) validate() []error {
 
 	httpURL("netbird.managementURL", c.NetBird.ManagementURL)
 	httpURL("acme.server", c.ACME.Server)
-	if c.ACME.CloudflareAPIToken != "" {
+	if len(c.ACME.Credentials) > 0 && len(c.ACME.DNS01) == 0 {
+		add("%s variables are set, but acme.dns01 is empty, so nothing uses them", ACMECredentialsPrefix+"*")
+	}
+	if len(c.ACME.DNS01) > 0 {
 		if c.DNS.Zone == "" {
-			add("CLOUDFLARE_API_TOKEN is set, but there is no domain or dns.zone to get a certificate for")
+			add("acme.dns01 is set, but there is no domain or dns.zone to get a certificate for")
 		}
 		required("acme.server", c.ACME.Server)
+		if c.ACME.DNS01Provider() == "" {
+			add("acme.dns01 has no DNS provider, like cloudflare or route53")
+		}
+		errs = append(errs, c.ACME.checkSecretRefs()...)
 	}
 	return errs
 }
@@ -694,5 +737,43 @@ func (c Charts) validate() []error {
 		}
 	}
 	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+	return errs
+}
+
+// ACMESecret is the Secret Forge puts in each cluster with the DNS provider's
+// credentials. The solver's secret references must use it.
+const ACMESecret = "acme-dns01"
+
+// checkSecretRefs checks the solver's secret references, the fields ending in
+// SecretRef, like cloudflare.apiTokenSecretRef: they must name ACMESecret,
+// with a key that an ACME_DNS01_<KEY> variable sets.
+func (a ACME) checkSecretRefs() []error {
+	var errs []error
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return
+		}
+		for k, child := range m {
+			p := path + "." + k
+			ref, isRef := child.(map[string]any)
+			if !isRef || !strings.HasSuffix(k, "SecretRef") {
+				walk(p, child)
+				continue
+			}
+			if name, _ := ref["name"].(string); name != ACMESecret {
+				errs = append(errs, fmt.Errorf("%s.name: %q must be %s, the Secret Forge puts in each cluster", p, name, ACMESecret))
+				continue
+			}
+			key, _ := ref["key"].(string)
+			if _, ok := a.Credentials[key]; !ok {
+				env := ACMECredentialsPrefix + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
+				errs = append(errs, fmt.Errorf("%s.key: %q isn't set, it comes from the variable %s", p, key, env))
+			}
+		}
+	}
+	walk("acme.dns01", a.DNS01)
+	slices.SortFunc(errs, func(x, y error) int { return strings.Compare(x.Error(), y.Error()) })
 	return errs
 }

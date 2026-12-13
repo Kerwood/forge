@@ -52,18 +52,21 @@ func TestRenderAddons(t *testing.T) {
 	compare(t, objs, "testdata/addons/*.yaml")
 }
 
-// With a Cloudflare token, the Gateway serves HTTPS, and the token is copied
-// into every cluster.
+// With a DNS-01 solver, the Gateway serves HTTPS, and the DNS provider's
+// credentials are copied into every cluster.
 func TestRenderAddonsGatewayTLS(t *testing.T) {
 	cfg := testConfig(t)
-	cfg.ACME.CloudflareAPIToken = `cf_token"with: yaml`
+	cfg.ACME.DNS01 = map[string]any{"cloudflare": map[string]any{
+		"apiTokenSecretRef": map[string]any{"name": "acme-dns01", "key": "api-token"},
+	}}
+	cfg.ACME.Credentials = map[string]string{"api-token": `cf_token"with: yaml`}
 	objs, err := RenderAddons(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var gateway []*unstructured.Unstructured
 	for _, u := range objs {
-		if u.GetName() == "gateway" || u.GetName() == "cloudflare" || u.GetName() == "cloudflare-api-token" {
+		if u.GetName() == "gateway" || u.GetName() == "acme-dns01" {
 			gateway = append(gateway, u)
 		}
 	}
@@ -76,7 +79,7 @@ func TestRenderAddonsGatewayTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range objs {
-		if u.GetName() == "cloudflare" || strings.Contains(str(u, "spec", "valuesTemplate"), "tls:") || strings.Contains(str(u, "spec", "valuesTemplate"), "hostname") {
+		if u.GetName() == "acme-dns01" || strings.Contains(str(u, "spec", "valuesTemplate"), "tls:") || strings.Contains(str(u, "spec", "valuesTemplate"), "hostname") {
 			t.Errorf("%s %s: want no TLS or hostname without a zone", u.GetKind(), u.GetName())
 		}
 	}

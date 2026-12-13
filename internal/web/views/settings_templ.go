@@ -11,6 +11,7 @@ import templruntime "github.com/a-h/templ/runtime"
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,8 +40,23 @@ type secret struct {
 func secrets(c config.Config) []secret {
 	return []secret{
 		{"NETBIRD_API_KEY", "Installs the NetBird add-ons in every cluster.", c.NetBird.APIKey != ""},
-		{"CLOUDFLARE_API_TOKEN", "HTTPS on the default Gateways, with Let's Encrypt certificates.", c.ACME.CloudflareAPIToken != ""},
+		{config.ACMECredentialsPrefix + "*", acmeCredentialsUse(c), len(c.ACME.Credentials) > 0},
 	}
+}
+
+// acmeCredentialsUse says what the DNS provider's credentials are for, and
+// which keys are set, never their values.
+func acmeCredentialsUse(c config.Config) string {
+	use := "The DNS provider's credentials for the Gateways' certificates, in the Secret acme-dns01."
+	if len(c.ACME.Credentials) == 0 {
+		return use
+	}
+	var keys []string
+	for k := range c.ACME.Credentials {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return use + " Keys: " + strings.Join(keys, ", ") + "."
 }
 
 func orNone(s string) string {
@@ -74,11 +90,11 @@ func tlsValue(c config.Config) string {
 func tlsSubs(c config.Config) []string {
 	switch {
 	case c.GatewayTLS():
-		return []string{"Let's Encrypt via Cloudflare DNS-01.", c.ACME.Server}
+		return []string{"ACME via " + c.ACME.DNS01Provider() + " DNS-01.", c.ACME.Server}
 	case c.DNS.Zone == "":
 		return []string{"Needs a DNS zone."}
 	default:
-		return []string{"Set CLOUDFLARE_API_TOKEN for HTTPS."}
+		return []string{"Set acme.dns01 for HTTPS."}
 	}
 }
 
@@ -236,7 +252,7 @@ func SettingsPage(d SettingsData) templ.Component {
 						var templ_7745c5c3_Var5 string
 						templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(s.Env)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 148, Col: 49}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 164, Col: 49}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 						if templ_7745c5c3_Err != nil {
@@ -249,7 +265,7 @@ func SettingsPage(d SettingsData) templ.Component {
 						var templ_7745c5c3_Var6 string
 						templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(s.Use)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 149, Col: 59}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 165, Col: 59}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 						if templ_7745c5c3_Err != nil {
@@ -370,7 +386,7 @@ func SettingsPage(d SettingsData) templ.Component {
 			var templ_7745c5c3_Var11 string
 			templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(d.YAML)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 163, Col: 111}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 179, Col: 111}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 			if templ_7745c5c3_Err != nil {
@@ -454,7 +470,7 @@ func settingTile(ic templ.Component, title, value string, subs []string) templ.C
 					var templ_7745c5c3_Var16 string
 					templ_7745c5c3_Var16, templ_7745c5c3_Err = templ.JoinStringErrs(title)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 172, Col: 11}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 188, Col: 11}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var16))
 					if templ_7745c5c3_Err != nil {
@@ -491,7 +507,7 @@ func settingTile(ic templ.Component, title, value string, subs []string) templ.C
 				var templ_7745c5c3_Var18 string
 				templ_7745c5c3_Var18, templ_7745c5c3_Err = templ.JoinStringErrs(value)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 176, Col: 85}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 192, Col: 85}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var18))
 				if templ_7745c5c3_Err != nil {
@@ -545,7 +561,7 @@ func settingTile(ic templ.Component, title, value string, subs []string) templ.C
 					var templ_7745c5c3_Var21 string
 					templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(sub)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 178, Col: 105}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/settings.templ`, Line: 194, Col: 105}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 					if templ_7745c5c3_Err != nil {

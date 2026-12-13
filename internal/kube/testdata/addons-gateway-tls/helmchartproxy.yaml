@@ -25,4 +25,9 @@ spec:
     tls:
       enabled: true
       server: https://acme-v02.api.letsencrypt.org/directory
-  version: 1.0.2
+      dns01:
+        cloudflare:
+          apiTokenSecretRef:
+            key: api-token
+            name: acme-dns01
+  version: 1.1.0

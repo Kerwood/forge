@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,8 +31,23 @@ type secret struct {
 func secrets(c config.Config) []secret {
 	return []secret{
 		{"NETBIRD_API_KEY", "Installs the NetBird add-ons in every cluster.", c.NetBird.APIKey != ""},
-		{"CLOUDFLARE_API_TOKEN", "HTTPS on the default Gateways, with Let's Encrypt certificates.", c.ACME.CloudflareAPIToken != ""},
+		{config.ACMECredentialsPrefix + "*", acmeCredentialsUse(c), len(c.ACME.Credentials) > 0},
 	}
+}
+
+// acmeCredentialsUse says what the DNS provider's credentials are for, and
+// which keys are set, never their values.
+func acmeCredentialsUse(c config.Config) string {
+	use := "The DNS provider's credentials for the Gateways' certificates, in the Secret acme-dns01."
+	if len(c.ACME.Credentials) == 0 {
+		return use
+	}
+	var keys []string
+	for k := range c.ACME.Credentials {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return use + " Keys: " + strings.Join(keys, ", ") + "."
 }
 
 func orNone(s string) string {
@@ -65,11 +81,11 @@ func tlsValue(c config.Config) string {
 func tlsSubs(c config.Config) []string {
 	switch {
 	case c.GatewayTLS():
-		return []string{"Let's Encrypt via Cloudflare DNS-01.", c.ACME.Server}
+		return []string{"ACME via " + c.ACME.DNS01Provider() + " DNS-01.", c.ACME.Server}
 	case c.DNS.Zone == "":
 		return []string{"Needs a DNS zone."}
 	default:
-		return []string{"Set CLOUDFLARE_API_TOKEN for HTTPS."}
+		return []string{"Set acme.dns01 for HTTPS."}
 	}
 }
 

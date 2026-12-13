@@ -143,6 +143,8 @@ spec:
       [[- if .ACME.Email ]]
       email: [[ .ACME.Email ]]
       [[- end ]]
+      dns01:
+        [[- yaml .ACME.DNS01 8 ]]
     [[- end ]]
 [[- if .DNS.Zone ]]
 ---
@@ -191,18 +193,18 @@ spec:
         hostnames:
           - oidc.{{ .Cluster.metadata.name }}.[[ .DNS.Zone ]]
 [[- end ]]
-[[- if .GatewayTLS ]]
+[[- if and .GatewayTLS .ACME.Credentials ]]
 ---
-# The Cloudflare API token for the Gateway's certificate, as manifests the
-# ClusterResourceSet below applies in every cluster. This keeps the token out
-# of the HelmChartProxy values.
+# The DNS provider's credentials for the Gateway's certificate, from the
+# ACME_DNS01_* variables, as manifests the ClusterResourceSet below applies in
+# every cluster. This keeps them out of the HelmChartProxy values.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: cloudflare-api-token
+  name: acme-dns01
 type: addons.cluster.x-k8s.io/resource-set
 stringData:
-  cloudflare.yaml: |
+  acme-dns01.yaml: |
     apiVersion: v1
     kind: Namespace
     metadata:
@@ -211,17 +213,19 @@ stringData:
     apiVersion: v1
     kind: Secret
     metadata:
-      name: cloudflare-api-token
+      name: acme-dns01
       namespace: [[ gatewayNamespace ]]
     stringData:
-      api-token: [[ quote .ACME.CloudflareAPIToken ]]
+      [[- range $key, $value := .ACME.Credentials ]]
+      [[ $key ]]: [[ quote $value ]]
+      [[- end ]]
 ---
 apiVersion: addons.cluster.x-k8s.io/v1beta2
 kind: ClusterResourceSet
 metadata:
-  name: cloudflare
+  name: acme-dns01
 spec:
-  # Reapplied when the token changes.
+  # Reapplied when the credentials change.
   strategy: Reconcile
   clusterSelector:
     matchExpressions:
@@ -229,7 +233,7 @@ spec:
         operator: Exists
   resources:
     - kind: Secret
-      name: cloudflare-api-token
+      name: acme-dns01
 [[- end ]]
 [[- if .NetBird.APIKey ]]
 ---

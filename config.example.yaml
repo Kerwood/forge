@@ -7,14 +7,15 @@
 # Secrets are never read from this file, only from the environment:
 #   NETBIRD_API_KEY       a NetBird service user's token. Without it, no
 #                         NetBird add-ons are installed.
-#   CLOUDFLARE_API_TOKEN  Zone > DNS > Edit and Zone > Zone > Read, for the
-#                         domain. Without it, the Gateways serve HTTP only.
+#   ACME_DNS01_<KEY>      the DNS provider's credentials for acme.dns01, which
+#                         go into each cluster as the Secret acme-dns01:
+#                         ACME_DNS01_API_TOKEN is its key api-token.
 #
 # The Proxmox credentials aren't Forge's: they belong to the Proxmox provider
 # of Cluster API, which creates the VMs.
 #
-# This example is a homelab with one Proxmox node, the node network
-# 10.5.30.0/24 on VLAN 30, and a router at 10.5.30.1 that peers BGP.
+# This example is a homelab with one Proxmox node, the untagged node network
+# 192.168.10.0/24, and a router at 192.168.10.1 that peers BGP.
 
 ######################################################
 #                 Where clusters run                 #
@@ -50,23 +51,23 @@ proxmox:
 # cluster: it is where the gateway and your other hosts live. With the
 # settings below, a /24 in /28 slots:
 #
-#   slot 0   10.5.30.0/28    the gateway and other hosts
-#   slot 1   10.5.30.16/28   VIP .17, nodes .18-.30, pool 10.0.97.0/24
-#   slot 2   10.5.30.32/28   VIP .33, nodes .34-.46, pool 10.0.98.0/24
+#   slot 0   192.168.10.0/28     the gateway and other hosts
+#   slot 1   192.168.10.16/28    VIP .17, nodes .18-.30, pool 10.100.1.0/24
+#   slot 2   192.168.10.32/28    VIP .33, nodes .34-.46, pool 10.100.2.0/24
 #   ...
-#   slot 15  10.5.30.240/28  VIP .241, nodes .242-.254, pool 10.0.111.0/24
+#   slot 15  192.168.10.240/28   VIP .241, nodes .242-.254, pool 10.100.15.0/24
 network:
   # Required: the node network.
-  nodeNetwork: 10.5.30.0/24
+  nodeNetwork: 192.168.10.0/24
 
   # Required: the node network's gateway. It must be in slot 0.
-  gateway: 10.5.30.1
+  gateway: 192.168.10.1
 
   # The VLAN tag of the node network. 0 is untagged.
-  vlan: 30
+  vlan: 0
 
   # Required: the DNS servers the nodes use.
-  dnsServers: [10.5.10.53]
+  dnsServers: [8.8.8.8]
 
   # The node's network interface, for the control plane VIP.
   link: eth0
@@ -81,7 +82,7 @@ network:
   # Required: the LoadBalancer pools. Slot n gets the nth /24, and slot 0's
   # is unused, so it needs a /24 per slot: a /20 for 16 slots. The router
   # must accept routes in it from the nodes.
-  loadBalancerNetwork: 10.0.96.0/20
+  loadBalancerNetwork: 10.100.0.0/20
 
 # BGP, with Cilium: the nodes announce the LoadBalancer pools to the peers.
 bgp:
@@ -92,7 +93,7 @@ bgp:
   # names and addresses.
   peers:
     - name: router
-      address: 10.5.30.1
+      address: 192.168.10.1
       asn: 64512
 
   # How fast a dead node's routes are withdrawn. These are the defaults: the
@@ -195,8 +196,8 @@ dns:
   listen: ":8053"
 
 # Certificates for the default Gateways, from an ACME server with a DNS-01
-# challenge through Cloudflare. Only with CLOUDFLARE_API_TOKEN, then the
-# Gateways serve HTTPS, and redirect HTTP to it.
+# challenge, through any DNS provider cert-manager supports. With dns01 set,
+# the Gateways serve HTTPS, and redirect HTTP to it.
 acme:
   # The ACME server. Let's Encrypt's staging server is
   # https://acme-staging-v02.api.letsencrypt.org/directory
@@ -204,6 +205,34 @@ acme:
 
   # An email for the ACME account. Optional.
   # email: you@example.com
+
+  # The DNS-01 solver, as cert-manager's Issuer takes it, see
+  # https://cert-manager.io/docs/configuration/acme/dns01/
+  # Without dns01, the Gateways serve HTTP only.
+  #
+  # Its secret references must use the Secret name acme-dns01: that is the
+  # Secret Forge puts in each cluster. Its keys come from the environment:
+  # each ACME_DNS01_<KEY> variable becomes a key, lowercased with dashes, so
+  # ACME_DNS01_API_TOKEN is the key api-token. You pick the key names, the
+  # solver's key fields just have to match them.
+  #
+  # Cloudflare, with ACME_DNS01_API_TOKEN.
+  dns01:
+    cloudflare:
+      apiTokenSecretRef:
+        name: acme-dns01
+        key: api-token
+
+  # Route53, with ACME_DNS01_ACCESS_KEY_ID and ACME_DNS01_SECRET_ACCESS_KEY:
+  # dns01:
+  #   route53:
+  #     region: eu-west-1
+  #     accessKeyIDSecretRef:
+  #       name: acme-dns01
+  #       key: access-key-id
+  #     secretAccessKeySecretRef:
+  #       name: acme-dns01
+  #       key: secret-access-key
 
 # The NetBird proxy operator, which publishes Services through the NetBird
 # reverse proxy. Only installed when NETBIRD_API_KEY is set.
@@ -235,7 +264,7 @@ netbird:
 #   gateway:
 #     repo: https://kerwood.github.io/helm-charts
 #     name: capi-gateway
-#     version: 1.0.2
+#     version: 1.1.0
 #
 #   # OIDC discovery, turned on per cluster in the create form or on the
 #   # cluster's page. It publishes the service account issuer

@@ -11,6 +11,8 @@ import (
 )
 
 func TestExampleIsValid(t *testing.T) {
+	// The example's Cloudflare solver needs its token.
+	t.Setenv("ACME_DNS01_API_TOKEN", "token")
 	cfg, err := Load("../../config.example.yaml")
 	if err != nil {
 		t.Fatalf("config.example.yaml: %v", err)
@@ -223,13 +225,36 @@ func TestDNSServer(t *testing.T) {
 	}
 }
 
-func TestCloudflareTokenNeedsZone(t *testing.T) {
-	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
-	if _, err := load(t, ""); err == nil || !strings.Contains(err.Error(), "CLOUDFLARE_API_TOKEN") {
-		t.Errorf("a token without a zone should be refused, got %v", err)
+func TestACME(t *testing.T) {
+	cloudflare := "acme:\n  dns01:\n    cloudflare:\n      apiTokenSecretRef: {name: acme-dns01, key: api-token}\n"
+	if _, err := load(t, cloudflare); err == nil || !strings.Contains(err.Error(), "no domain or dns.zone") {
+		t.Errorf("a solver without a zone should be refused, got %v", err)
 	}
-	if _, err := load(t, "domain: example.com\n"); err != nil {
-		t.Errorf("a token with a domain: %v", err)
+	t.Setenv("ACME_DNS01_API_TOKEN", "token")
+	t.Setenv("ACME_DNS01_SECRET_ACCESS_KEY", "secret")
+	cfg, err := load(t, "domain: example.com\n"+cloudflare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.GatewayTLS() || cfg.ACME.DNS01Provider() != "cloudflare" {
+		t.Errorf("TLS %v, provider %q", cfg.GatewayTLS(), cfg.ACME.DNS01Provider())
+	}
+	if cfg.ACME.Credentials["api-token"] != "token" || cfg.ACME.Credentials["secret-access-key"] != "secret" {
+		t.Errorf("credentials %v", cfg.ACME.Credentials)
+	}
+	if _, err := load(t, "domain: example.com\n"); err == nil || !strings.Contains(err.Error(), "acme.dns01 is empty") {
+		t.Errorf("credentials without a solver should be refused, got %v", err)
+	}
+	if _, err := load(t, "domain: example.com\nacme:\n  dns01:\n    cloudflare:\n      apiTokenSecretRef: {name: cloudflare, key: api-token}\n"); err == nil ||
+		!strings.Contains(err.Error(), `acme.dns01.cloudflare.apiTokenSecretRef.name: "cloudflare" must be acme-dns01`) {
+		t.Errorf("another Secret name should be refused, got %v", err)
+	}
+	if _, err := load(t, "domain: example.com\nacme:\n  dns01:\n    cloudflare:\n      apiTokenSecretRef: {name: acme-dns01, key: cf-token}\n"); err == nil ||
+		!strings.Contains(err.Error(), `"cf-token" isn't set, it comes from the variable ACME_DNS01_CF_TOKEN`) {
+		t.Errorf("a key without a variable should be refused, got %v", err)
+	}
+	if _, err := load(t, "domain: example.com\nacme:\n  dns01:\n    cnameStrategy: Follow\n"); err == nil || !strings.Contains(err.Error(), "no DNS provider") {
+		t.Errorf("a solver without a provider should be refused, got %v", err)
 	}
 }
 

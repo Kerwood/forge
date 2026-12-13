@@ -36,7 +36,7 @@ rules:
     resources: [proxmoxmachines]
     verbs: [get, list, watch]
   # The shared add-ons: HelmChartProxies, and the ClusterResourceSets with the
-  # NetBird key and the Cloudflare token. Delete, for an add-on turned off,
+  # NetBird key and the DNS provider's credentials. Delete, for an add-on turned off,
   # like OIDC discovery without a DNS zone. Also the per-cluster releases the
   # HelmChartProxies create.
   - apiGroups: [addons.cluster.x-k8s.io]
@@ -50,11 +50,17 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get, list, watch, create, patch, delete]
-  # The kubeconfig and talosconfig downloads, and the NetBird key for the
-  # ClusterResourceSet.
+  # The kubeconfig and talosconfig downloads, and the NetBird key and DNS
+  # provider credentials for the ClusterResourceSets.
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, create, patch, update]
+  # The Secret that held the Cloudflare token before acme.dns01, removed at
+  # startup.
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [cloudflare-api-token]
+    verbs: [delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

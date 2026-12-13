@@ -50,6 +50,19 @@ var (
 			b, err := json.Marshal(s)
 			return string(b), err
 		},
+		// yaml writes a value as YAML on new lines, indented by indent spaces.
+		"yaml": func(v any, indent int) (string, error) {
+			b, err := yaml.Marshal(v)
+			if err != nil {
+				return "", err
+			}
+			pad := strings.Repeat(" ", indent)
+			var out strings.Builder
+			for _, line := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
+				out.WriteString("\n" + pad + line)
+			}
+			return out.String(), nil
+		},
 	}).Parse(addonsTemplateText))
 )
 
@@ -173,8 +186,12 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 	if k.config.NetBird.APIKey == "" {
 		k.log.Info("NETBIRD_API_KEY is not set, NetBird is not installed")
 	}
-	if !k.config.GatewayTLS() {
-		k.log.Info("CLOUDFLARE_API_TOKEN or dns.zone is not set, the Gateways serve HTTP only")
+	switch {
+	case !k.config.GatewayTLS():
+		k.log.Info("acme.dns01 or dns.zone is not set, the Gateways serve HTTP only")
+	case len(k.config.ACME.Credentials) == 0:
+		k.log.Info("no "+config.ACMECredentialsPrefix+"* variables, the DNS-01 solver must get its credentials elsewhere",
+			"provider", k.config.ACME.DNS01Provider())
 	}
 	objs, err := RenderAddons(k.config)
 	if err != nil {
@@ -195,6 +212,9 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 			return fmt.Errorf("%s: %w", u.GetName(), err)
 		}
 	}
+	if err := k.removeLegacyCloudflare(ctx); err != nil {
+		return err
+	}
 	// The OIDC discovery add-on serves an issuer under the zone, so without
 	// one it is uninstalled from every cluster: the add-on provider
 	// uninstalls the releases of a deleted HelmChartProxy.
@@ -202,6 +222,34 @@ func (k *Kube) EnsureAddons(ctx context.Context) error {
 		if err := k.removeAddon(ctx, "oidc-discovery", k.config.Charts.OIDCDiscovery.Name); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// removeLegacyCloudflare deletes what Forge made for the Cloudflare token
+// before acme.dns01: the ClusterResourceSet "cloudflare" and its Secret, which
+// held the token. The clusters' copies are left, the ClusterResourceSet
+// acme-dns01 replaces them.
+func (k *Kube) removeLegacyCloudflare(ctx context.Context) error {
+	crs := newObject(ClusterResourceSetGVK)
+	err := k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: "cloudflare"}, crs)
+	if err == nil && strings.Contains(fmt.Sprint(crs.Object["spec"]), "cloudflare-api-token") {
+		if err := k.client.Delete(ctx, crs); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("removing the ClusterResourceSet cloudflare: %w", err)
+		}
+		k.log.Info("removed the ClusterResourceSet cloudflare, acme-dns01 replaces it")
+	} else if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("reading the ClusterResourceSet cloudflare: %w", err)
+	}
+	secret := &corev1.Secret{}
+	err = k.client.Get(ctx, client.ObjectKey{Namespace: k.config.Namespace, Name: "cloudflare-api-token"}, secret)
+	if err == nil && secret.Type == "addons.cluster.x-k8s.io/resource-set" {
+		if err := k.client.Delete(ctx, secret); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("removing the Secret cloudflare-api-token: %w", err)
+		}
+		k.log.Info("removed the Secret cloudflare-api-token, acme-dns01 replaces it")
+	} else if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("reading the Secret cloudflare-api-token: %w", err)
 	}
 	return nil
 }

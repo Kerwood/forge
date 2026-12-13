@@ -1,7 +1,7 @@
 apiVersion: addons.cluster.x-k8s.io/v1beta2
 kind: ClusterResourceSet
 metadata:
-  name: cloudflare
+  name: acme-dns01
 spec:
   clusterSelector:
     matchExpressions:
@@ -9,5 +9,5 @@ spec:
       operator: Exists
   resources:
   - kind: Secret
-    name: cloudflare-api-token
+    name: acme-dns01
   strategy: Reconcile

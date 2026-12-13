@@ -56,6 +56,9 @@ func run(addr, configPath, dnsListen string) error {
 	if dnsListen != "" {
 		cfg.DNS.Listen = dnsListen
 	}
+	if os.Getenv("CLOUDFLARE_API_TOKEN") != "" {
+		log.Info("CLOUDFLARE_API_TOKEN is no longer read: rename it " + config.ACMECredentialsPrefix + "API_TOKEN, for acme.dns01, see config.example.yaml")
+	}
 	if err := cfg.ResolveCCMManifest(ctx, http.DefaultClient); err != nil {
 		return err
 	}

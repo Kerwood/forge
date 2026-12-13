@@ -36,7 +36,8 @@ The site settings that are the same for every cluster (domain, Proxmox template,
 version, BGP peers) are in a config file, given with `-config`. See `config.example.yaml`. The built-in
 defaults in `internal/config/config.go` only hold what fits any site, so the file must set the rest, and
 Forge lists every missing or invalid setting at startup. Secrets are only read from the environment:
-`NETBIRD_API_KEY` and `CLOUDFLARE_API_TOKEN`. The Settings page (the cog in the header) shows the
+`NETBIRD_API_KEY`, and the DNS provider's credentials for the Gateways' certificates as
+`ACME_DNS01_<KEY>` variables, for the solver in `acme.dns01`. The Settings page (the cog in the header) shows the
 settings Forge runs with. The form only asks for the name, Kubernetes version and sizes.
 
 The Kubernetes versions the form offers are looked up in Talos' kubelet images
