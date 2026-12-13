@@ -71,8 +71,8 @@ func TestRequiredSettings(t *testing.T) {
 		t.Fatal("a file without the site settings should be refused")
 	}
 	for _, field := range []string{
-		"proxmox.allowedNodes", "proxmox.sourceNode", "proxmox.templateID", "network.nodeNetwork", "network.gateway",
-		"network.dnsServers", "network.loadBalancerNetwork", "talos.schematic", "bgp.localASN", "bgp.peers",
+		"proxmox.allowedNodes", "proxmox.sourceNode", "proxmox.templateID", "nodes.network", "nodes.gateway",
+		"nodes.dnsServers", "loadBalancers.network", "talos.schematic", "loadBalancers.bgp.localASN", "loadBalancers.bgp.peers",
 	} {
 		if !strings.Contains(err.Error(), field) {
 			t.Errorf("the error should name %s, got:\n%v", field, err)
@@ -86,7 +86,7 @@ func TestValidation(t *testing.T) {
 	}{
 		"bad domain":      {"domain: not_a_domain\n", "domain"},
 		"bad URL":         {"netbird:\n  managementURL: netbird.example.com\n", "netbird.managementURL"},
-		"peer without IP": {"bgp:\n  localASN: 1\n  peers: [{name: r, asn: 2}]\n", "bgp.peers[0].address"},
+		"peer without IP": {bgpSection("localASN: 1\n    peers: [{name: r, asn: 2}]"), "loadBalancers.bgp.peers[0].address"},
 	}
 	for name, tc := range cases {
 		_, err := load(t, tc.yaml)
@@ -97,44 +97,55 @@ func TestValidation(t *testing.T) {
 }
 
 func TestNetworkValidation(t *testing.T) {
-	network := func(extra string) string {
-		fields := map[string]string{
-			"nodeNetwork": "192.168.1.0/24", "gateway": "192.168.1.1", "dnsServers": "[192.168.1.1]",
-			"loadBalancerNetwork": "10.0.96.0/20",
+	// networks gives the nodes and loadBalancers sections of a valid site,
+	// with fields set like "nodes.gateway: 192.168.2.1".
+	networks := func(set string) string {
+		fields := map[string]map[string]string{
+			"nodes":         {"network": "192.168.1.0/24", "gateway": "192.168.1.1", "dnsServers": "[192.168.1.1]"},
+			"loadBalancers": {"network": "10.0.96.0/20", "bgp": "{localASN: 64513, peers: [{name: router, address: 192.168.1.1, asn: 64512}]}"},
 		}
-		for _, line := range strings.Split(extra, "\n") {
+		for _, line := range strings.Split(set, "\n") {
 			if k, v, ok := strings.Cut(line, ": "); ok {
-				fields[k] = v
+				section, field, _ := strings.Cut(k, ".")
+				fields[section][field] = v
 			}
 		}
-		out := "network:\n"
-		for k, v := range fields {
-			out += "  " + k + ": " + v + "\n"
+		out := ""
+		for _, section := range []string{"nodes", "loadBalancers"} {
+			out += section + ":\n"
+			for k, v := range fields[section] {
+				out += "  " + k + ": " + v + "\n"
+			}
 		}
 		return out
 	}
 	cases := map[string]struct{ set, want string }{
-		"host bits":             {"nodeNetwork: 192.168.1.1/24", "did you mean 192.168.1.0/24"},
-		"not a network":         {"nodeNetwork: 192.168.1.0", "network.nodeNetwork"},
-		"gateway outside":       {"gateway: 192.168.2.1", "outside the node network"},
-		"gateway not in slot0":  {"gateway: 192.168.1.100", "must be in slot 0, 192.168.1.0/28"},
-		"bad DNS server":        {"dnsServers: [dns.local]", "network.dnsServers[0]"},
-		"slot too small":        {"slotSize: 30", "network.slotSize"},
-		"slot as big as net":    {"slotSize: 24", "no room for /24 slots"},
-		"overlap":               {"loadBalancerNetwork: 192.168.0.0/16", "overlaps the node network"},
-		"pools too small":       {"loadBalancerNetwork: 10.0.96.0/21", "has 8 /24s, but the node network has 16 slots"},
-		"pool smaller than /24": {"loadBalancerNetwork: 10.0.96.0/25", "smaller than the /24"},
-		"bad vlan":              {"vlan: 5000", "network.vlan"},
+		"host bits":            {"nodes.network: 192.168.1.1/24", "did you mean 192.168.1.0/24"},
+		"not a network":        {"nodes.network: 192.168.1.0", "nodes.network"},
+		"gateway outside":      {"nodes.gateway: 192.168.2.1", "outside the node network"},
+		"gateway not in slot0": {"nodes.gateway: 192.168.1.100", "must be in slot 0, 192.168.1.0/28"},
+		"bad DNS server":       {"nodes.dnsServers: [dns.local]", "nodes.dnsServers[0]"},
+		"slot too small":       {"nodes.slotSize: 30", "nodes.slotSize"},
+		"slot as big as net":   {"nodes.slotSize: 24", "no room for /24 slots"},
+		"bad vlan":             {"nodes.vlan: 5000", "nodes.vlan"},
+		"overlap":              {"loadBalancers.network: 192.168.0.0/16", "overlaps the node network"},
+		"pools too small":      {"loadBalancers.network: 10.0.96.0/26", "gives /30 pools, smaller than a /29. Use a /25 or larger"},
+		"bad announce":         {"loadBalancers.announce: arp", `loadBalancers.announce: "arp" must be bgp or l2`},
 	}
 	for name, tc := range cases {
-		_, err := load(t, network(tc.set))
+		_, err := load(t, networks(tc.set))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: the error should say %q, got %v", name, tc.want, err)
 		}
 	}
 	// A /27 slot halves the slots, so a /21 is enough.
-	if _, err := load(t, network("slotSize: 27\nloadBalancerNetwork: 10.0.96.0/21")); err != nil {
+	if _, err := load(t, networks("nodes.slotSize: 27\nloadBalancers.network: 10.0.96.0/21")); err != nil {
 		t.Errorf("/27 slots with a /21: %v", err)
+	}
+	// L2 needs no BGP: a /25 of nodes, and the other /25 for /28 pools.
+	l2 := "nodes.network: 192.168.1.0/25\nloadBalancers.network: 192.168.1.128/25\nloadBalancers.announce: l2\nloadBalancers.bgp: {}"
+	if _, err := load(t, networks(l2)); err != nil {
+		t.Errorf("L2 without BGP: %v", err)
 	}
 }
 
@@ -173,10 +184,10 @@ func TestTalosAndKubernetes(t *testing.T) {
 
 func TestBGPValidation(t *testing.T) {
 	cases := map[string]struct{ yaml, want string }{
-		"same name":    {"bgp:\n  localASN: 64513\n  peers: [{name: r, address: 192.168.1.1, asn: 64512}, {name: r, address: 192.168.1.2, asn: 64512}]\n", `bgp.peers[1].name: "r" is also bgp.peers[0]'s name`},
-		"same address": {"bgp:\n  localASN: 64513\n  peers: [{name: a, address: 192.168.1.1, asn: 64512}, {name: b, address: 192.168.1.1, asn: 64512}]\n", "bgp.peers[1].address: 192.168.1.1 is also bgp.peers[0]'s address"},
-		"ASN too big":  {"bgp:\n  localASN: 4294967295\n  peers: [{name: a, address: 192.168.1.1, asn: 64512}]\n", "bgp.localASN: 4294967295 is not an ASN"},
-		"negative ASN": {"bgp:\n  localASN: 64513\n  peers: [{name: a, address: 192.168.1.1, asn: -1}]\n", "bgp.peers[0].asn: -1 is not an ASN"},
+		"same name":    {bgpSection("localASN: 64513\n    peers: [{name: r, address: 192.168.1.1, asn: 64512}, {name: r, address: 192.168.1.2, asn: 64512}]"), `loadBalancers.bgp.peers[1].name: "r" is also loadBalancers.bgp.peers[0]'s name`},
+		"same address": {bgpSection("localASN: 64513\n    peers: [{name: a, address: 192.168.1.1, asn: 64512}, {name: b, address: 192.168.1.1, asn: 64512}]"), "loadBalancers.bgp.peers[1].address: 192.168.1.1 is also loadBalancers.bgp.peers[0]'s address"},
+		"ASN too big":  {bgpSection("localASN: 4294967295\n    peers: [{name: a, address: 192.168.1.1, asn: 64512}]"), "loadBalancers.bgp.localASN: 4294967295 is not an ASN"},
+		"negative ASN": {bgpSection("localASN: 64513\n    peers: [{name: a, address: 192.168.1.1, asn: -1}]"), "loadBalancers.bgp.peers[0].asn: -1 is not an ASN"},
 	}
 	for name, tc := range cases {
 		if _, err := load(t, tc.yaml); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -184,7 +195,7 @@ func TestBGPValidation(t *testing.T) {
 		}
 	}
 	// A 4-byte ASN is fine.
-	if _, err := load(t, "bgp:\n  localASN: 4200000000\n  peers: [{name: a, address: 192.168.1.1, asn: 64512}]\n"); err != nil {
+	if _, err := load(t, bgpSection("localASN: 4200000000\n    peers: [{name: a, address: 192.168.1.1, asn: 64512}]")); err != nil {
 		t.Errorf("4-byte ASN: %v", err)
 	}
 }
@@ -352,17 +363,23 @@ func TestDerivedSettings(t *testing.T) {
 // The sections of the smallest valid site. A test that sets a section
 // replaces it, except talos, which keeps the installer image.
 var siteSections = map[string]string{
-	"proxmox": "proxmox:\n  allowedNodes: [pve]\n  sourceNode: pve\n  templateID: 100\n",
-	"network": "network:\n  nodeNetwork: 192.168.1.0/24\n  gateway: 192.168.1.1\n  dnsServers: [192.168.1.1]\n  loadBalancerNetwork: 10.0.96.0/20\n",
-	"bgp":     "bgp:\n  localASN: 64513\n  peers: [{name: router, address: 192.168.1.1, asn: 64512}]\n",
-	"talos":   "talos:\n  schematic: " + strings.Repeat("a", 64) + "\n",
+	"proxmox":       "proxmox:\n  allowedNodes: [pve]\n  sourceNode: pve\n  templateID: 100\n",
+	"nodes":         "nodes:\n  network: 192.168.1.0/24\n  gateway: 192.168.1.1\n  dnsServers: [192.168.1.1]\n",
+	"loadBalancers": bgpSection("localASN: 64513\n    peers: [{name: router, address: 192.168.1.1, asn: 64512}]"),
+	"talos":         "talos:\n  schematic: " + strings.Repeat("a", 64) + "\n",
+}
+
+// bgpSection is the loadBalancers section of a site, with these BGP settings,
+// indented under bgp.
+func bgpSection(bgp string) string {
+	return "loadBalancers:\n  network: 10.0.96.0/20\n  bgp:\n    " + bgp + "\n"
 }
 
 // load reads the test's settings on top of a minimal valid site.
 func load(t *testing.T, settings string) (Config, error) {
 	t.Helper()
 	text := settings
-	for _, key := range []string{"proxmox", "network", "bgp", "talos"} {
+	for _, key := range []string{"proxmox", "nodes", "loadBalancers", "talos"} {
 		switch {
 		case !strings.Contains(settings, key+":\n"):
 			text += siteSections[key]

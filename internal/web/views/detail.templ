@@ -136,13 +136,15 @@ templ ClusterDetail(name string, c *kube.ClusterView) {
 						@head("Ready")
 						@head("IP")
 						@head("Version")
-						@head("BGP")
+						if c.Announce != "l2" {
+							@head("BGP")
+						}
 					}
 				}
 				@table.Body() {
 					if len(c.Machines) == 0 {
 						@table.Row() {
-							@table.Cell(table.CellProps{Class: "py-8 text-center text-muted-foreground", Attributes: templ.Attributes{"colspan": "7"}}) {
+							@table.Cell(table.CellProps{Class: "py-8 text-center text-muted-foreground", Attributes: templ.Attributes{"colspan": machineColumns(c)}}) {
 								No machines yet.
 							}
 						}
@@ -445,20 +447,22 @@ templ MachineRow(c *kube.ClusterView, m kube.MachineView) {
 		@cell() {
 			<span class="text-muted-foreground">{ orDash(m.Version) }</span>
 		}
-		@cell() {
-			if m.BGP != "" {
-				@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(bgpTone(m.BGP)), Attributes: templ.Attributes{"title": m.BGPPeers}}) {
-					{ m.BGP }
+		if c.Announce != "l2" {
+			@cell() {
+				if m.BGP != "" {
+					@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(bgpTone(m.BGP)), Attributes: templ.Attributes{"title": m.BGPPeers}}) {
+						{ m.BGP }
+					}
+				} else if m.Role == "worker" && c.BGPState == kube.RemoteUnavailable {
+					<span class="text-muted-foreground" title={ c.BGPError }>unavailable</span>
+				} else {
+					<span class="text-muted-foreground">–</span>
 				}
-			} else if m.Role == "worker" && c.BGPState == kube.RemoteUnavailable {
-				<span class="text-muted-foreground" title={ c.BGPError }>unavailable</span>
-			} else {
-				<span class="text-muted-foreground">–</span>
 			}
 		}
 	}
 	@table.Row(table.RowProps{Class: "bg-background/70 hover:bg-background/70", Attributes: templ.Attributes{"data-machine-details": m.Name}}) {
-		@table.Cell(table.CellProps{Class: "px-5 py-4 whitespace-normal", Attributes: templ.Attributes{"colspan": "7"}}) {
+		@table.Cell(table.CellProps{Class: "px-5 py-4 whitespace-normal", Attributes: templ.Attributes{"colspan": machineColumns(c)}}) {
 			<div class="space-y-5 pl-6 text-sm">
 				// Allocatable CPU and memory sit right under the VM's vCPU and memory.
 				<dl class="grid grid-cols-2 gap-x-8 gap-y-2.5 sm:grid-cols-4">
@@ -561,7 +565,20 @@ func ciliumTitle(c *kube.ClusterView) string {
 }
 
 func ciliumSubs(c *kube.ClusterView) []string {
-	return []string{"LB pool " + orDash(c.LoadBalancer)}
+	how := "BGP"
+	if c.Announce == "l2" {
+		how = "L2"
+	}
+	return []string{"LB pool " + orDash(c.LoadBalancer) + ", " + how}
+}
+
+// machineColumns is the number of columns in the Machines table, which has
+// no BGP column for a cluster that uses L2.
+func machineColumns(c *kube.ClusterView) string {
+	if c.Announce == "l2" {
+		return "6"
+	}
+	return "7"
 }
 
 // gatewaySubs is the hostname the default Gateway serves, and that it serves

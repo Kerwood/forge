@@ -376,6 +376,6 @@ func (k *Kube) Secret(ctx context.Context, name, key string) ([]byte, error) {
 // NodePrefix is the node network, for the cluster template. The config is
 // checked at startup, so it is valid.
 func (p Params) NodePrefix() netip.Prefix {
-	n, _ := p.Config.Network.NodePrefix()
+	n, _ := p.Config.NodePrefix()
 	return n
 }

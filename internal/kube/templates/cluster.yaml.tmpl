@@ -22,6 +22,9 @@ metadata:
     forge/gateway-ip: {{ .Slot.GatewayIP }}
     forge/lb-start: {{ .Slot.ServicesStart }}
     forge/lb-stop: {{ .Slot.ServicesStop }}
+    # How the LoadBalancer IPs are announced, bgp or l2, read by the shared
+    # Cilium HelmChartProxy.
+    forge/announce: {{ .Config.LoadBalancers.Announce }}
     {{- if .OIDCDiscovery }}
     # Whether OIDC discovery is also public through NetBird, see issuer.go.
     forge/oidc-public: "{{ .OIDCPublic }}"
@@ -56,9 +59,9 @@ spec:
     addresses:
       - {{ .Slot.NodeIPStart }}-{{ .Slot.NodeIPEnd }}
     prefix: {{ .NodePrefix.Bits }}
-    gateway: {{ .Config.Network.Gateway }}
+    gateway: {{ .Config.Nodes.Gateway }}
   dnsServers:
-    {{- range .Config.Network.DNSServers }}
+    {{- range .Config.Nodes.DNSServers }}
     - {{ . }}
     {{- end }}
   schedulerHints:
@@ -106,7 +109,7 @@ spec:
           apiVersion: v1alpha1
           kind: Layer2VIPConfig
           name: {{ .Slot.VIP }}
-          link: {{ .Config.Network.Link }}
+          link: {{ .Config.Nodes.Interface }}
           ---
           # No Flannel and no kube-proxy, Cilium replaces both.
           apiVersion: v1alpha1
@@ -216,8 +219,8 @@ spec:
           - name: net0
             bridge: {{ .Config.Proxmox.Bridge }}
             model: virtio
-            {{- if .Config.Network.VLAN }}
-            vlan: {{ .Config.Network.VLAN }}
+            {{- if .Config.Nodes.VLAN }}
+            vlan: {{ .Config.Nodes.VLAN }}
             {{- end }}
             defaultIPv4: true
       tags:

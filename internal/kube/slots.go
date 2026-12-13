@@ -16,7 +16,7 @@ import (
 	"github.com/kerwood/forge/internal/config"
 )
 
-// The node network is split into blocks of network.slotSize, one slot per
+// The node network is split into blocks of nodes.slotSize, one slot per
 // cluster. In each block:
 //
 //	+0          unused
@@ -25,9 +25,10 @@ import (
 //	size-1      unused
 //
 // Slot 0 is always reserved, since it holds the network address and the
-// gateway. Slot n gets the nth /24 of network.loadBalancerNetwork as its
-// LoadBalancer pool. A slot that overlaps an existing cluster's block or pool,
-// after the settings changed, is skipped, see claimSlot.
+// gateway. Slot n gets the nth pool of loadBalancers.network, which is
+// split into one pool per slot, see Config.PoolBits. A slot that overlaps an
+// existing cluster's block or pool, after the settings changed, is skipped,
+// see claimSlot.
 const (
 	// SpareNodeIPs are kept free for rolling updates. A Kubernetes upgrade can
 	// roll out the control plane and the workers at the same time, and each
@@ -43,7 +44,10 @@ const (
 	// The pool's first address is kept for the cluster's default Gateway, and
 	// the rest goes to other Services: the shared HelmChartProxy reads these
 	// annotations to make Cilium's two pools, see gateway.go.
-	GatewayIPAnnotation     = "forge/gateway-ip"
+	GatewayIPAnnotation = "forge/gateway-ip"
+	// AnnounceAnnotation is how the cluster announces its LoadBalancer IPs,
+	// bgp or l2, set when it is created. Clusters without it use BGP.
+	AnnounceAnnotation      = "forge/announce"
 	ServicesStartAnnotation = "forge/lb-start"
 	ServicesStopAnnotation  = "forge/lb-stop"
 )
@@ -91,7 +95,7 @@ type Slot struct {
 
 // NodeIPsPerSlot is the number of node IPs in a slot.
 func NodeIPsPerSlot(cfg config.Config) int {
-	return 1<<(32-cfg.Network.SlotSize) - 3
+	return 1<<(32-cfg.Nodes.SlotSize) - 3
 }
 
 // MaxNodesPerSlot is the most nodes, control plane included, a cluster can have.
@@ -101,9 +105,9 @@ func MaxNodesPerSlot(cfg config.Config) int {
 
 // AllSlots returns every usable slot of the node network.
 func AllSlots(cfg config.Config) ([]Slot, error) {
-	count := cfg.Network.Slots()
+	count := cfg.Slots()
 	if count < 2 {
-		return nil, fmt.Errorf("config: network.nodeNetwork %q has no room for /%d slots", cfg.Network.NodeNetwork, cfg.Network.SlotSize)
+		return nil, fmt.Errorf("config: nodes.network %q has no room for /%d slots", cfg.Nodes.Network, cfg.Nodes.SlotSize)
 	}
 	slots := make([]Slot, 0, count-1)
 	for n := 1; n < count; n++ {
@@ -118,24 +122,25 @@ func AllSlots(cfg config.Config) ([]Slot, error) {
 
 // SlotFor returns the addresses of slot n.
 func SlotFor(cfg config.Config, n int) (Slot, error) {
-	nodes, err := cfg.Network.NodePrefix()
+	nodes, err := cfg.NodePrefix()
 	if err != nil {
 		return Slot{}, fmt.Errorf("config: %w", err)
 	}
-	lbNet, err := cfg.Network.LoadBalancerPrefix()
+	lbNet, err := cfg.LoadBalancerPrefix()
 	if err != nil {
 		return Slot{}, fmt.Errorf("config: %w", err)
 	}
-	size := uint32(1) << (32 - cfg.Network.SlotSize)
+	size := uint32(1) << (32 - cfg.Nodes.SlotSize)
 	base := toUint(nodes.Addr()) + uint32(n)*size
-	lb := netip.PrefixFrom(fromUint(toUint(lbNet.Addr())+uint32(n)*256), 24)
+	poolBits := cfg.PoolBits()
+	lb := netip.PrefixFrom(fromUint(toUint(lbNet.Addr())+uint32(n)<<(32-poolBits)), poolBits)
 	gateway, start, stop, err := LoadBalancerAddresses(lb)
 	if err != nil {
 		return Slot{}, err
 	}
 	return Slot{
 		N:             n,
-		Block:         netip.PrefixFrom(fromUint(base), cfg.Network.SlotSize),
+		Block:         netip.PrefixFrom(fromUint(base), cfg.Nodes.SlotSize),
 		VIP:           fromUint(base + 1),
 		NodeIPStart:   fromUint(base + 2),
 		NodeIPEnd:     fromUint(base + size - 2),
@@ -327,6 +332,33 @@ func (k *Kube) cleanupClaims(ctx context.Context) error {
 		k.log.Info("releasing unused slot claim", "slot", cm.Name, "cluster", cm.Data["cluster"])
 		if err := k.client.Delete(ctx, cm); client.IgnoreNotFound(err) != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// clusterAnnounce is how a cluster announces its LoadBalancer IPs. Clusters
+// from before L2 have no annotation, and use BGP.
+func clusterAnnounce(c *unstructured.Unstructured) string {
+	if c.GetAnnotations()[AnnounceAnnotation] == config.AnnounceL2 {
+		return config.AnnounceL2
+	}
+	return config.AnnounceBGP
+}
+
+// checkBGPClusters refuses to start when a cluster uses BGP, but the bgp
+// settings it needs are gone, which would break its Cilium.
+func (k *Kube) checkBGPClusters(ctx context.Context) error {
+	if k.config.LoadBalancers.BGP.LocalASN != 0 {
+		return nil
+	}
+	list := newList(ClusterGVK)
+	if err := k.client.List(ctx, list, client.InNamespace(k.config.Namespace)); err != nil {
+		return fmt.Errorf("listing clusters: %w", err)
+	}
+	for i := range list.Items {
+		if c := &list.Items[i]; clusterAnnounce(c) == config.AnnounceBGP {
+			return fmt.Errorf("the cluster %s announces its LoadBalancer IPs with BGP, so the bgp settings are needed until it is deleted", c.GetName())
 		}
 	}
 	return nil

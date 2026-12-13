@@ -751,7 +751,7 @@ func maxWorkers(f FormData) int {
 }
 
 func nodeSubnet(c config.Config) string {
-	return c.Network.NodeNetwork
+	return c.Nodes.Network
 }
 
 // oidcFormHelp explains the OIDC discovery checkbox.

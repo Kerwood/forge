@@ -16,7 +16,7 @@ spec:
   releaseName: cilium
   namespace: kube-system
   # Change this to upgrade Cilium on every matching cluster.
-  version: 1.0.5
+  version: 1.1.0
   options:
     wait: true
     timeout: 10m
@@ -37,28 +37,50 @@ spec:
           matchLabels:
             io.kubernetes.service.namespace: gateway
             io.kubernetes.service.name: cilium-gateway-default
-
+    # How the LoadBalancer IPs are announced, fixed when the cluster was
+    # created: with BGP, or with L2 announcements, from forge/announce. A
+    # cluster without it is from before L2, and uses BGP.
+    {{- $l2 := eq (index .Cluster.metadata.annotations "forge/announce") "l2" }}
+    {{- $hubble := eq (index .Cluster.metadata.annotations "forge/hubble") "true" }}
+    {{- if $l2 }}
+    announce: l2
+    l2:
+      interfaces:
+        - ^eth0$
+    {{- else }}
     bgp:
-      localASN: 64513 # The cluster's AS
+      localASN: 64513
       peers:
         - name: router
           address: 10.5.30.1
-          asn: 64512 # The router's AS
-      # Must match the timers on the router.
+          asn: 64512
       timers:
         connectRetryTimeSeconds: 5
         holdTimeSeconds: 9
         keepAliveTimeSeconds: 3
-    # Hubble's relay and UI, turned on per cluster with the forge/hubble
-    # annotation, from the Cilium tile. The UI is served on the default
-    # Gateway.
-    {{- if eq (index .Cluster.metadata.annotations "forge/hubble") "true" }}
+    {{- end }}
+    {{- /* Only when something is set: an empty cilium would remove the
+    chart's own Cilium values. */}}
+    {{- if or $l2 $hubble }}
     cilium:
+      {{- if $l2 }}
+      l2announcements:
+        enabled: true
+      bgpControlPlane:
+        enabled: false
+      {{- end }}
+      # Hubble's relay and UI, turned on per cluster with the forge/hubble
+      # annotation, from the Cilium tile. The UI is served on the default
+      # Gateway.
+      {{- if $hubble }}
       hubble:
         relay:
           enabled: true
         ui:
           enabled: true
+      {{- end }}
+    {{- end }}
+    {{- if $hubble }}
     hubbleUI:
       httpRoute:
         enabled: true

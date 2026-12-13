@@ -11,6 +11,7 @@ metadata:
     forge/gateway-ip: 10.0.97.1
     forge/lb-start: 10.0.97.2
     forge/lb-stop: 10.0.97.254
+    forge/announce: bgp
     forge/sa-issuer: https://oidc.homelab-1.k8s.example.org
 spec:
   controlPlaneRef:

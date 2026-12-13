@@ -32,15 +32,18 @@ type Config struct {
 	// Gateways get no hostname and no certificate.
 	Domain string `json:"domain"`
 	// The namespace in the management cluster that holds every cluster.
-	Namespace  string     `json:"namespace"`
-	Proxmox    Proxmox    `json:"proxmox"`
-	Network    Network    `json:"network"`
-	Talos      Talos      `json:"talos"`
-	Kubernetes Kubernetes `json:"kubernetes"`
-	BGP        BGP        `json:"bgp"`
-	NetBird    NetBird    `json:"netbird"`
-	DNS        DNS        `json:"dns"`
-	ACME       ACME       `json:"acme"`
+	Namespace string  `json:"namespace"`
+	Proxmox   Proxmox `json:"proxmox"`
+	// Nodes is the network the cluster nodes are on, split into slots.
+	Nodes Nodes `json:"nodes"`
+	// LoadBalancers is the IPs of LoadBalancer Services, and how they are
+	// announced.
+	LoadBalancers LoadBalancers `json:"loadBalancers"`
+	Talos         Talos         `json:"talos"`
+	Kubernetes    Kubernetes    `json:"kubernetes"`
+	NetBird       NetBird       `json:"netbird"`
+	DNS           DNS           `json:"dns"`
+	ACME          ACME          `json:"acme"`
 	// Charts are the add-ons' Helm charts.
 	Charts       Charts       `json:"charts"`
 	ControlPlane MachineSize  `json:"controlPlane"`
@@ -63,61 +66,94 @@ type Proxmox struct {
 	MemoryAdjustment int `json:"memoryAdjustment"`
 }
 
-// Network is the node network and the LoadBalancer pools. The node network
-// is split into slots, one per cluster, of SlotSize. Slot 0 holds the gateway
-// and other hosts, and is never used for a cluster. Slot n gets the nth /24
-// of the LoadBalancer network as its pool.
-type Network struct {
+// Nodes is the network the cluster nodes are on. It is split into slots, one
+// per cluster, of SlotSize. Slot 0 holds the gateway and other hosts, and is
+// never used for a cluster.
+type Nodes struct {
 	// The node network, like 10.5.30.0/24.
-	NodeNetwork string `json:"nodeNetwork"`
+	Network string `json:"network"`
 	// The node network's gateway. It must be in slot 0.
 	Gateway string `json:"gateway"`
 	// The VLAN tag of the node network. 0 is untagged.
 	VLAN       int      `json:"vlan"`
 	DNSServers []string `json:"dnsServers"`
-	// The name of the node's network interface, for the VIP.
-	Link string `json:"link"`
+	// The node's network interface, for the control plane VIP and L2
+	// announcements.
+	Interface string `json:"interface"`
 	// The prefix length of a slot. A /28 has 13 node IPs, of which 2 are kept
 	// free for rolling updates. Existing clusters keep their addresses when
 	// this changes: new clusters skip any slot that overlaps them, until they
 	// are deleted.
 	SlotSize int `json:"slotSize"`
-	// The LoadBalancer pools, like 10.0.96.0/20: a /24 per slot, slot 0's
-	// unused. The router must accept routes in it from the nodes.
-	LoadBalancerNetwork string `json:"loadBalancerNetwork"`
 }
 
+// LoadBalancers is the IPs of LoadBalancer Services, and how they are made
+// reachable. Network is split into one pool per slot, and slot n gets the
+// nth.
+type LoadBalancers struct {
+	// Like 10.0.96.0/20: a /20 in 16 slots gives /24 pools. With bgp the
+	// router must accept routes in it from the nodes. With l2 it must be in
+	// the subnet the nodes share with the router.
+	Network string `json:"network"`
+	// How new clusters announce their LoadBalancer IPs: bgp, to the routers
+	// in BGP, or l2, by answering ARP on the node network, which needs no
+	// BGP router. Each cluster keeps the way it was created with.
+	Announce string `json:"announce"`
+	// Only with announce bgp, and while clusters made with BGP exist.
+	BGP BGP `json:"bgp"`
+}
+
+// Announce modes.
+const (
+	AnnounceBGP = "bgp"
+	AnnounceL2  = "l2"
+)
+
+// minPoolBits is the smallest pool: a /29 has the Gateway's address and 5
+// for other Services.
+const minPoolBits = 29
+
 // NodePrefix is the node network, if it is valid.
-func (n Network) NodePrefix() (netip.Prefix, error) {
-	p, err := netip.ParsePrefix(n.NodeNetwork)
+func (c Config) NodePrefix() (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(c.Nodes.Network)
 	if err != nil || !p.Addr().Is4() {
-		return netip.Prefix{}, fmt.Errorf("network.nodeNetwork: %q is not an IPv4 network like 10.5.30.0/24", n.NodeNetwork)
+		return netip.Prefix{}, fmt.Errorf("nodes.network: %q is not an IPv4 network like 10.5.30.0/24", c.Nodes.Network)
 	}
 	if p != p.Masked() {
-		return netip.Prefix{}, fmt.Errorf("network.nodeNetwork: %q has host bits set, did you mean %s?", n.NodeNetwork, p.Masked())
+		return netip.Prefix{}, fmt.Errorf("nodes.network: %q has host bits set, did you mean %s?", c.Nodes.Network, p.Masked())
 	}
 	return p, nil
 }
 
 // LoadBalancerPrefix is the LoadBalancer network, if it is valid.
-func (n Network) LoadBalancerPrefix() (netip.Prefix, error) {
-	p, err := netip.ParsePrefix(n.LoadBalancerNetwork)
+func (c Config) LoadBalancerPrefix() (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(c.LoadBalancers.Network)
 	if err != nil || !p.Addr().Is4() {
-		return netip.Prefix{}, fmt.Errorf("network.loadBalancerNetwork: %q is not an IPv4 network like 10.0.96.0/20", n.LoadBalancerNetwork)
+		return netip.Prefix{}, fmt.Errorf("loadBalancers.network: %q is not an IPv4 network like 10.0.96.0/20", c.LoadBalancers.Network)
 	}
 	if p != p.Masked() {
-		return netip.Prefix{}, fmt.Errorf("network.loadBalancerNetwork: %q has host bits set, did you mean %s?", n.LoadBalancerNetwork, p.Masked())
+		return netip.Prefix{}, fmt.Errorf("loadBalancers.network: %q has host bits set, did you mean %s?", c.LoadBalancers.Network, p.Masked())
 	}
 	return p, nil
 }
 
 // Slots is the number of slots in the node network, slot 0 included.
-func (n Network) Slots() int {
-	p, err := n.NodePrefix()
-	if err != nil || n.SlotSize <= p.Bits() {
+func (c Config) Slots() int {
+	p, err := c.NodePrefix()
+	if err != nil || c.Nodes.SlotSize <= p.Bits() {
 		return 0
 	}
-	return 1 << (n.SlotSize - p.Bits())
+	return 1 << (c.Nodes.SlotSize - p.Bits())
+}
+
+// PoolBits is the prefix length of each slot's pool: the LoadBalancer network
+// split into as many pools as there are slots.
+func (c Config) PoolBits() int {
+	lb, err := c.LoadBalancerPrefix()
+	if err != nil || c.Slots() == 0 {
+		return 0
+	}
+	return lb.Bits() + bitsFor(c.Slots())
 }
 
 type Talos struct {
@@ -538,20 +574,23 @@ func Default() Config {
 			Bridge:           "vmbr0",
 			MemoryAdjustment: 85,
 		},
-		Network: Network{
-			Link:     "eth0",
-			SlotSize: 28,
+		Nodes: Nodes{
+			Interface: "eth0",
+			SlotSize:  28,
+		},
+		LoadBalancers: LoadBalancers{
+			Announce: AnnounceBGP,
+			BGP: BGP{
+				Timers: Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
+			},
 		},
 		Talos: Talos{
 			Version:     "v1.14.7",
 			InstallDisk: "/dev/sda",
 		},
 		Kubernetes: Kubernetes{Minors: 3},
-		BGP: BGP{
-			Timers: Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
-		},
 		Charts: Charts{
-			Cilium:               Chart{Repo: kerwoodCharts, Name: "capi-cilium", Version: "1.0.5"},
+			Cilium:               Chart{Repo: kerwoodCharts, Name: "capi-cilium", Version: "1.1.0"},
 			CertManager:          Chart{Repo: "https://charts.jetstack.io", Name: "cert-manager", Version: "v1.21.3"},
 			Gateway:              Chart{Repo: kerwoodCharts, Name: "capi-gateway", Version: "1.1.0"},
 			OIDCDiscovery:        Chart{Repo: kerwoodCharts, Name: "capi-oidc-discovery", Version: "1.1.0"},
@@ -663,7 +702,7 @@ func (c Config) validate() []error {
 	if f := c.Proxmox.Format; !slices.Contains([]string{"raw", "qcow2", "vmdk"}, f) {
 		add("proxmox.format: %q must be raw, qcow2 or vmdk", f)
 	}
-	errs = append(errs, c.Network.validate()...)
+	errs = append(errs, c.validateNetworks()...)
 
 	if c.Talos.Schematic == "" && c.Talos.InstallerImage == "" {
 		add("talos.schematic is required, the Image Factory schematic ID from factory.talos.dev")
@@ -690,7 +729,10 @@ func (c Config) validate() []error {
 		}
 	}
 
-	errs = append(errs, c.BGP.validate()...)
+	// Only needed for BGP, unless set, for clusters made with BGP before.
+	if b := c.LoadBalancers.BGP; c.LoadBalancers.Announce == AnnounceBGP || b.LocalASN != 0 || len(b.Peers) > 0 {
+		errs = append(errs, b.validate()...)
+	}
 	errs = append(errs, c.Charts.validate()...)
 
 	httpURL("netbird.managementURL", c.NetBird.ManagementURL)
@@ -715,62 +757,65 @@ func (c Config) validate() []error {
 	return errs
 }
 
-// validate checks the node network, its slots and the LoadBalancer network.
-func (n Network) validate() []error {
+// validateNetworks checks the node network, its slots and the LoadBalancer
+// network.
+func (c Config) validateNetworks() []error {
 	var errs []error
 	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	n := c.Nodes
 	if n.VLAN < 0 || n.VLAN > 4094 {
-		add("network.vlan must be between 0 (untagged) and 4094")
+		add("nodes.vlan must be between 0 (untagged) and 4094")
 	}
-	if strings.TrimSpace(n.Link) == "" {
-		add("network.link is required")
+	if strings.TrimSpace(n.Interface) == "" {
+		add("nodes.interface is required")
 	}
 	if len(n.DNSServers) == 0 {
-		add("network.dnsServers needs at least one server")
+		add("nodes.dnsServers needs at least one server")
 	}
 	for i, d := range n.DNSServers {
 		if a, err := netip.ParseAddr(d); err != nil || !a.Is4() {
-			add("network.dnsServers[%d]: %q is not an IPv4 address", i, d)
+			add("nodes.dnsServers[%d]: %q is not an IPv4 address", i, d)
 		}
 	}
 
-	nodes, err := n.NodePrefix()
-	if n.NodeNetwork == "" {
-		add("network.nodeNetwork is required, like 10.5.30.0/24")
+	nodes, err := c.NodePrefix()
+	if n.Network == "" {
+		add("nodes.network is required, like 10.5.30.0/24")
 	} else if err != nil {
 		errs = append(errs, err)
 	}
 	if n.SlotSize < 22 || n.SlotSize > 29 {
-		add("network.slotSize must be between 22 and 29, a /29 has room for 3 nodes")
-	} else if err == nil && n.Slots() < 2 {
-		add("network.slotSize: a /%d node network has no room for /%d slots besides slot 0", nodes.Bits(), n.SlotSize)
+		add("nodes.slotSize must be between 22 and 29, a /29 has room for 3 nodes")
+	} else if err == nil && c.Slots() < 2 {
+		add("nodes.slotSize: a /%d node network has no room for /%d slots besides slot 0", nodes.Bits(), n.SlotSize)
 	}
 
 	gw, gwErr := netip.ParseAddr(n.Gateway)
 	switch {
 	case n.Gateway == "":
-		add("network.gateway is required")
+		add("nodes.gateway is required")
 	case gwErr != nil || !gw.Is4():
-		add("network.gateway: %q is not an IPv4 address", n.Gateway)
+		add("nodes.gateway: %q is not an IPv4 address", n.Gateway)
 	case err == nil && !nodes.Contains(gw):
-		add("network.gateway: %s is outside the node network %s", gw, nodes)
+		add("nodes.gateway: %s is outside the node network %s", gw, nodes)
 	case err == nil && n.SlotSize >= 22 && n.SlotSize <= 29 && !netip.PrefixFrom(nodes.Addr(), n.SlotSize).Contains(gw):
-		add("network.gateway: %s must be in slot 0, %s, since the other slots are for clusters", gw, netip.PrefixFrom(nodes.Addr(), n.SlotSize))
+		add("nodes.gateway: %s must be in slot 0, %s, since the other slots are for clusters", gw, netip.PrefixFrom(nodes.Addr(), n.SlotSize))
 	}
 
-	lb, lbErr := n.LoadBalancerPrefix()
+	lb, lbErr := c.LoadBalancerPrefix()
 	switch {
-	case n.LoadBalancerNetwork == "":
-		add("network.loadBalancerNetwork is required, like 10.0.96.0/20")
+	case c.LoadBalancers.Network == "":
+		add("loadBalancers.network is required, like 10.0.96.0/20")
 	case lbErr != nil:
 		errs = append(errs, lbErr)
-	case lb.Bits() > 24:
-		add("network.loadBalancerNetwork: %s is smaller than the /24 each cluster gets", lb)
 	case err == nil && lb.Overlaps(nodes):
-		add("network.loadBalancerNetwork: %s overlaps the node network %s", lb, nodes)
-	case n.Slots() > 0 && 1<<(24-lb.Bits()) < n.Slots():
-		add("network.loadBalancerNetwork: %s has %d /24s, but the node network has %d slots, slot 0 included. Use a /%d or larger.",
-			lb, 1<<(24-lb.Bits()), n.Slots(), 24-bitsFor(n.Slots()))
+		add("loadBalancers.network: %s overlaps the node network %s", lb, nodes)
+	case c.Slots() > 0 && c.PoolBits() > minPoolBits:
+		add("loadBalancers.network: %s split into %d slots, slot 0 included, gives /%d pools, smaller than a /%d. Use a /%d or larger, or bigger slots.",
+			lb, c.Slots(), c.PoolBits(), minPoolBits, minPoolBits-bitsFor(c.Slots()))
+	}
+	if a := c.LoadBalancers.Announce; a != AnnounceBGP && a != AnnounceL2 {
+		add("loadBalancers.announce: %q must be bgp or l2", a)
 	}
 	return errs
 }
@@ -801,26 +846,26 @@ func validASN(field string, asn int64) error {
 // addresses.
 func (b BGP) validate() []error {
 	var errs []error
-	if err := validASN("bgp.localASN", b.LocalASN); err != nil {
+	if err := validASN("loadBalancers.bgp.localASN", b.LocalASN); err != nil {
 		errs = append(errs, err)
 	}
 	if len(b.Peers) == 0 {
-		errs = append(errs, fmt.Errorf("bgp.peers needs at least one BGP peer"))
+		errs = append(errs, fmt.Errorf("loadBalancers.bgp.peers needs at least one BGP peer"))
 	}
 	names, addrs := map[string]int{}, map[string]int{}
 	for i, p := range b.Peers {
-		field := fmt.Sprintf("bgp.peers[%d]", i)
+		field := fmt.Sprintf("loadBalancers.bgp.peers[%d]", i)
 		if strings.TrimSpace(p.Name) == "" {
 			errs = append(errs, fmt.Errorf("%s.name is required", field))
 		} else if j, ok := names[p.Name]; ok {
-			errs = append(errs, fmt.Errorf("%s.name: %q is also bgp.peers[%d]'s name", field, p.Name, j))
+			errs = append(errs, fmt.Errorf("%s.name: %q is also loadBalancers.bgp.peers[%d]'s name", field, p.Name, j))
 		} else {
 			names[p.Name] = i
 		}
 		if a, err := netip.ParseAddr(p.Address); err != nil || !a.Is4() {
 			errs = append(errs, fmt.Errorf("%s.address: %q is not an IPv4 address", field, p.Address))
 		} else if j, ok := addrs[a.String()]; ok {
-			errs = append(errs, fmt.Errorf("%s.address: %s is also bgp.peers[%d]'s address", field, a, j))
+			errs = append(errs, fmt.Errorf("%s.address: %s is also loadBalancers.bgp.peers[%d]'s address", field, a, j))
 		} else {
 			addrs[a.String()] = i
 		}

@@ -31,6 +31,10 @@ generate:
 run: generate
     go run . -listen 127.0.0.1:8080 -config {{config}}
 
+# Run with config.l2.yaml, which tests L2 announcements instead of BGP
+run-l2:
+    just config=config.l2.yaml run
+
 # Rebuild and restart on changes to .templ and .go files, and rebuild the CSS on class changes
 dev:
     #!/usr/bin/env bash

@@ -21,12 +21,12 @@ func testConfig(t *testing.T) config.Config {
 	cfg.NetBird.APIKey = ""
 	// The homelab-1 network the golden files in testdata come from, which
 	// are known to work. The example uses other addresses.
-	cfg.Network.NodeNetwork = "10.5.30.0/24"
-	cfg.Network.Gateway = "10.5.30.1"
-	cfg.Network.VLAN = 30
-	cfg.Network.DNSServers = []string{"10.5.10.53"}
-	cfg.Network.LoadBalancerNetwork = "10.0.96.0/20"
-	cfg.BGP.Peers = []config.Peer{{Name: "router", Address: "10.5.30.1", ASN: 64512}}
+	cfg.Nodes.Network = "10.5.30.0/24"
+	cfg.Nodes.Gateway = "10.5.30.1"
+	cfg.Nodes.VLAN = 30
+	cfg.Nodes.DNSServers = []string{"10.5.10.53"}
+	cfg.LoadBalancers.Network = "10.0.96.0/20"
+	cfg.LoadBalancers.BGP.Peers = []config.Peer{{Name: "router", Address: "10.5.30.1", ASN: 64512}}
 	// HTTP only: the TLS tests set a solver and credentials.
 	cfg.ACME.DNS01 = nil
 	cfg.ACME.Credentials = nil

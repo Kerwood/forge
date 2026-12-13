@@ -57,27 +57,27 @@ data:
       storage: local-zfs
       format: raw
 
-      # The Linux bridge the VMs are attached to. The VLAN tag is network.vlan.
+      # The Linux bridge the VMs are attached to. The VLAN tag is nodes.vlan.
       bridge: vmbr0
 
       # How much of a host's memory the Proxmox provider may hand out to VMs, in
       # percent. Above 100 overcommits memory, 0 turns the check off.
       memoryAdjustment: 85
 
-    # The node network is split into equal slots, one per cluster. A slot holds
-    # the cluster's API VIP and its node IPs, and each slot gets its own /24
-    # LoadBalancer pool. Slot 0, at the start of the network, is never used for a
-    # cluster: it is where the gateway and your other hosts live. With the
-    # settings below, a /24 in /28 slots:
+    # The network the cluster nodes are on. It is split into equal slots, one
+    # per cluster: a slot holds the cluster's API VIP and its nodes. Slot 0, at
+    # the start of the network, is never used for a cluster: it is where the
+    # gateway and your other hosts live. With the settings below, a /24 in /28
+    # slots:
     #
     #   slot 0   192.168.10.0/28     the gateway and other hosts
-    #   slot 1   192.168.10.16/28    VIP .17, nodes .18-.30, pool 10.100.1.0/24
-    #   slot 2   192.168.10.32/28    VIP .33, nodes .34-.46, pool 10.100.2.0/24
+    #   slot 1   192.168.10.16/28    VIP .17, nodes .18-.30
+    #   slot 2   192.168.10.32/28    VIP .33, nodes .34-.46
     #   ...
-    #   slot 15  192.168.10.240/28   VIP .241, nodes .242-.254, pool 10.100.15.0/24
-    network:
+    #   slot 15  192.168.10.240/28   VIP .241, nodes .242-.254
+    nodes:
       # Required: the node network.
-      nodeNetwork: 192.168.10.0/24
+      network: 192.168.10.0/24
 
       # Required: the node network's gateway. It must be in slot 0.
       gateway: 192.168.10.1
@@ -88,8 +88,9 @@ data:
       # Required: the DNS servers the nodes use.
       dnsServers: [8.8.8.8]
 
-      # The node's network interface, for the control plane VIP.
-      link: eth0
+      # The nodes' network interface in Talos, for the control plane VIP and
+      # L2 announcements.
+      interface: eth0
 
       # The size of a slot, as a prefix length. A /28 has 13 node IPs, of which 2
       # are kept free for rolling updates, so clusters of up to 11 nodes. A /27
@@ -98,29 +99,42 @@ data:
       # them, until they are deleted.
       slotSize: 28
 
-      # Required: the LoadBalancer pools. Slot n gets the nth /24, and slot 0's
-      # is unused, so it needs a /24 per slot: a /20 for 16 slots. The router
-      # must accept routes in it from the nodes.
-      loadBalancerNetwork: 10.100.0.0/20
+    # The IPs of LoadBalancer Services, like each cluster's default Gateway.
+    loadBalancers:
+      # Required: the network they come from. It is split into one pool per
+      # slot, and slot n gets the nth: this /20 in 16 slots gives /24 pools,
+      # 10.100.1.0/24 for slot 1. Each pool must be a /29 or larger.
+      network: 10.100.0.0/20
 
-    # BGP, with Cilium: the nodes announce the LoadBalancer pools to the peers.
-    bgp:
-      # Required: the nodes' ASN.
-      localASN: 64513
+      # How new clusters make them reachable. Each cluster keeps the way it was
+      # created with.
+      #   bgp  the nodes announce them to the router over BGP, with the settings
+      #        below. network can be any range the router accepts routes in.
+      #   l2   a node answers ARP for each IP on the node network, like a VIP,
+      #        so no BGP router is needed. network must then be in the subnet the
+      #        nodes share with the router, like the other half of it:
+      #          nodes.network: 192.168.10.0/25, loadBalancers.network: 192.168.10.128/25
+      announce: bgp
 
-      # Required: the peers, usually the node network's router, with unique
-      # names and addresses.
-      peers:
-        - name: router
-          address: 192.168.10.1
-          asn: 64512
+      # BGP: the nodes announce the LoadBalancer IPs to the peers. Required with
+      # announce: bgp, and while clusters made with BGP exist.
+      bgp:
+        # Required: the nodes' ASN.
+        localASN: 64513
 
-      # How fast a dead node's routes are withdrawn. These are the defaults: the
-      # peer drops a node after holdTimeSeconds without a keepalive.
-      timers:
-        connectRetryTimeSeconds: 5
-        holdTimeSeconds: 9
-        keepAliveTimeSeconds: 3
+        # Required: the peers, usually the node network's router, with unique
+        # names and addresses.
+        peers:
+          - name: router
+            address: 192.168.10.1
+            asn: 64512
+
+        # How fast a dead node's routes are withdrawn. These are the defaults: the
+        # peer drops a node after holdTimeSeconds without a keepalive.
+        timers:
+          connectRetryTimeSeconds: 5
+          holdTimeSeconds: 9
+          keepAliveTimeSeconds: 3
 
     ######################################################
     #                 What a cluster is                  #
@@ -300,7 +314,7 @@ data:
     #   cilium:
     #     repo: https://kerwood.github.io/helm-charts
     #     name: capi-cilium
-    #     version: 1.0.5
+    #     version: 1.1.0
     #
     #   certManager:
     #     repo: https://charts.jetstack.io

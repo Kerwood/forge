@@ -37,28 +37,52 @@ spec:
           matchLabels:
             io.kubernetes.service.namespace: [[ gatewayNamespace ]]
             io.kubernetes.service.name: cilium-gateway-[[ gatewayName ]]
+    # How the LoadBalancer IPs are announced, fixed when the cluster was
+    # created: with BGP, or with L2 announcements, from forge/announce. A
+    # cluster without it is from before L2, and uses BGP.
+    {{- $l2 := eq (index .Cluster.metadata.annotations "forge/announce") "l2" }}
+    {{- $hubble := eq (index .Cluster.metadata.annotations "forge/hubble") "true" }}
+    {{- if $l2 }}
+    announce: l2
+    l2:
+      interfaces:
+        - ^[[ .Nodes.Interface ]]$
+    {{- else }}
     bgp:
-      localASN: [[ .BGP.LocalASN ]]
+      localASN: [[ .LoadBalancers.BGP.LocalASN ]]
       peers:
-        [[- range .BGP.Peers ]]
+        [[- range .LoadBalancers.BGP.Peers ]]
         - name: [[ .Name ]]
           address: [[ .Address ]]
           asn: [[ .ASN ]]
         [[- end ]]
       timers:
-        connectRetryTimeSeconds: [[ .BGP.Timers.ConnectRetryTimeSeconds ]]
-        holdTimeSeconds: [[ .BGP.Timers.HoldTimeSeconds ]]
-        keepAliveTimeSeconds: [[ .BGP.Timers.KeepAliveTimeSeconds ]]
-    # Hubble's relay and UI, turned on per cluster with the forge/hubble
-    # annotation, from the Cilium tile. The UI is served on the default
-    # Gateway.
-    {{- if eq (index .Cluster.metadata.annotations "forge/hubble") "true" }}
+        connectRetryTimeSeconds: [[ .LoadBalancers.BGP.Timers.ConnectRetryTimeSeconds ]]
+        holdTimeSeconds: [[ .LoadBalancers.BGP.Timers.HoldTimeSeconds ]]
+        keepAliveTimeSeconds: [[ .LoadBalancers.BGP.Timers.KeepAliveTimeSeconds ]]
+    {{- end }}
+    {{- /* Only when something is set: an empty cilium would remove the
+    chart's own Cilium values. */}}
+    {{- if or $l2 $hubble }}
     cilium:
+      {{- if $l2 }}
+      l2announcements:
+        enabled: true
+      bgpControlPlane:
+        enabled: false
+      {{- end }}
+      # Hubble's relay and UI, turned on per cluster with the forge/hubble
+      # annotation, from the Cilium tile. The UI is served on the default
+      # Gateway.
+      {{- if $hubble }}
       hubble:
         relay:
           enabled: true
         ui:
           enabled: true
+      {{- end }}
+    {{- end }}
+    {{- if $hubble }}
     [[- if .DNS.Zone ]]
     hubbleUI:
       httpRoute:

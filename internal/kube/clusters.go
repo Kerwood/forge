@@ -51,8 +51,10 @@ type ClusterView struct {
 	OIDC OIDCView
 	// NetBird is whether the NetBird proxy operator is turned on in Forge.
 	NetBird bool
-	Phase   string
-	Status  Status
+	// Announce is how the LoadBalancer IPs are announced, bgp or l2.
+	Announce string
+	Phase    string
+	Status   Status
 	// Message explains a status that isn't Ready.
 	Message  string
 	Endpoint string
@@ -345,6 +347,7 @@ func (k *Kube) view(ctx context.Context, c *unstructured.Unstructured) (ClusterV
 		v.DemoHost = DemoHost(v.Name, z)
 	}
 	v.NetBird = k.config.NetBirdEnabled()
+	v.Announce = clusterAnnounce(c)
 	if d := k.config.NetBird.ProxyDomain; d != "" && v.NetBird {
 		v.DemoDomain = "whoami-" + v.Name + "." + d
 	}

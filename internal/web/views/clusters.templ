@@ -89,7 +89,7 @@ templ ClusterTable(clusters []kube.ClusterView) {
 						@head("Version")
 						@head("API endpoint")
 						@head("LB pool")
-						@head("BGP")
+						@head("Announce")
 						@head("Age")
 					}
 				}
@@ -138,12 +138,14 @@ templ ClusterRows(clusters []kube.ClusterView) {
 				<span class="font-mono text-xs">{ orDash(c.LoadBalancer) }</span>
 			}
 			@cell() {
-				if len(c.BGPPeers) > 0 && c.BGPState != kube.RemoteUnavailable {
-					@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(bgpSummaryTone(c))}) {
-						{ fmt.Sprintf("%d/%d", c.BGPEstablished(), len(c.BGPPeers)) }
+				if c.Announce == "l2" {
+					<span class="text-muted-foreground" title="The LoadBalancer IPs are announced with ARP on the node network">L2</span>
+				} else if len(c.BGPPeers) > 0 && c.BGPState != kube.RemoteUnavailable {
+					@badge.Badge(badge.Props{Variant: badge.VariantOutline, Class: tone(bgpSummaryTone(c)), Attributes: templ.Attributes{"title": "BGP sessions established"}}) {
+						{ fmt.Sprintf("BGP %d/%d", c.BGPEstablished(), len(c.BGPPeers)) }
 					}
 				} else {
-					<span class="text-muted-foreground">–</span>
+					<span class="text-muted-foreground">BGP</span>
 				}
 			}
 			@cell() {

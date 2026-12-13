@@ -46,10 +46,10 @@ versions the Talos version supports. `kubernetes.versions` in the config is a fi
 
 ## Slots
 
-The node network (`network.nodeNetwork`, `10.5.30.0/24` in the example) is split into slots of
-`network.slotSize`, one per cluster. Slot 0 is kept for the gateway and other hosts. With /28 slots in a
-/24 that leaves 15 slots. Slot n gets the nth /24 of `network.loadBalancerNetwork` (`10.0.96.0/20`) as its
-LoadBalancer pool.
+The node network (`nodes.network`, `10.5.30.0/24` here) is split into slots of `nodes.slotSize`, one per
+cluster. Slot 0 is kept for the gateway and other hosts. With /28 slots in a /24 that leaves 15 slots.
+`loadBalancers.network` is split into as many LoadBalancer pools, and slot n gets the nth: `10.0.96.0/20`
+in 16 slots gives /24 pools.
 
 | Slot | Block          | API VIP     | Node IPs           | LoadBalancer pool |
 |------|----------------|-------------|--------------------|-------------------|
@@ -67,13 +67,17 @@ slot's block and pool. Creating it fails if it exists, so two clusters never get
 has the slot in the `forge/slot` label. A cluster keeps its addresses when the settings change: a slot
 that overlaps an existing cluster's block or pool is skipped.
 
-The router must accept routes in the LoadBalancer network from the cluster nodes, for example on
-RouterOS:
+With `loadBalancers.announce: bgp`, the router must accept routes in the LoadBalancer network from the
+cluster nodes, for example on RouterOS:
 
 ```
 /routing/filter/rule
 add chain=talos-in rule="if (dst in 10.0.96.0/20 && dst-len == 32) { accept }"
 ```
+
+With `loadBalancers.announce: l2`, there is no BGP: a node answers ARP for each LoadBalancer IP, so the
+LoadBalancer network must be in the subnet the nodes share with the router, like the other half of it.
+Each cluster keeps the way it was created with.
 
 ## Development
 

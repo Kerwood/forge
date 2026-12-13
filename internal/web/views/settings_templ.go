@@ -122,19 +122,19 @@ func netbirdSubs(c config.Config) []string {
 
 // networkValue is the node network, like 10.5.30.0/24.
 func networkValue(c config.Config) string {
-	return c.Network.NodeNetwork
+	return c.Nodes.Network
 }
 
 func networkSubs(d SettingsData) []string {
 	c := d.Config
 	vlan := "untagged"
-	if c.Network.VLAN != 0 {
-		vlan = "VLAN " + strconv.Itoa(c.Network.VLAN)
+	if c.Nodes.VLAN != 0 {
+		vlan = "VLAN " + strconv.Itoa(c.Nodes.VLAN)
 	}
 	return []string{
-		fmt.Sprintf("%d slots of /%d, up to %d nodes each", d.Slots, c.Network.SlotSize, kube.MaxNodesPerSlot(c)),
-		"Gateway " + c.Network.Gateway + ", " + vlan,
-		"LoadBalancer pools " + c.Network.LoadBalancerNetwork + ", a /24 per cluster. The router must accept routes in it.",
+		fmt.Sprintf("%d slots of /%d, up to %d nodes each", d.Slots, c.Nodes.SlotSize, kube.MaxNodesPerSlot(c)),
+		"Gateway " + c.Nodes.Gateway + ", " + vlan,
+		fmt.Sprintf("LoadBalancer pools %s, a /%d per cluster, announced with %s.", c.LoadBalancers.Network, c.PoolBits(), strings.ToUpper(c.LoadBalancers.Announce)),
 	}
 }
 

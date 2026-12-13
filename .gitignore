@@ -7,3 +7,6 @@
 /.kube/
 # The settings for "just run" and "just dev", see config.example.yaml.
 /config.yaml
+# Other local configs, like config.l2.yaml for testing L2 announcements.
+/config.*.yaml
+!/config.example.yaml

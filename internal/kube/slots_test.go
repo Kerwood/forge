@@ -36,14 +36,15 @@ func TestTakenSlots(t *testing.T) {
 
 func TestSlotSize(t *testing.T) {
 	cfg := testConfig(t)
-	cfg.Network.SlotSize = 27
+	// 8 slots: the /20 of pools is split into /23s.
+	cfg.Nodes.SlotSize = 27
 	slots, err := AllSlots(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := slots[0]
 	if len(slots) != 7 || s.Block.String() != "10.5.30.32/27" || s.VIP.String() != "10.5.30.33" ||
-		s.NodeIPEnd.String() != "10.5.30.62" || s.LoadBalancer.String() != "10.0.97.0/24" {
+		s.NodeIPEnd.String() != "10.5.30.62" || s.LoadBalancer.String() != "10.0.98.0/23" {
 		t.Errorf("got %d slots, first %+v", len(slots), s)
 	}
 	if MaxNodesPerSlot(cfg) != 27 {
