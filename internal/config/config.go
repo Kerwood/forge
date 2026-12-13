@@ -590,7 +590,7 @@ func Default() Config {
 		},
 		Kubernetes: Kubernetes{Minors: 3},
 		Charts: Charts{
-			Cilium:               Chart{Repo: kerwoodCharts, Name: "capi-cilium", Version: "1.1.0"},
+			Cilium:               Chart{Repo: kerwoodCharts, Name: "capi-cilium", Version: "1.1.1"},
 			CertManager:          Chart{Repo: "https://charts.jetstack.io", Name: "cert-manager", Version: "v1.21.3"},
 			Gateway:              Chart{Repo: kerwoodCharts, Name: "capi-gateway", Version: "1.1.0"},
 			OIDCDiscovery:        Chart{Repo: kerwoodCharts, Name: "capi-oidc-discovery", Version: "1.1.0"},

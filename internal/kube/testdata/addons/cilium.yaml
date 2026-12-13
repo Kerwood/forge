@@ -16,7 +16,7 @@ spec:
   releaseName: cilium
   namespace: kube-system
   # Change this to upgrade Cilium on every matching cluster.
-  version: 1.1.0
+  version: 1.1.1
   options:
     wait: true
     timeout: 10m

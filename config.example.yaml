@@ -294,7 +294,7 @@ netbird:
 #   cilium:
 #     repo: https://kerwood.github.io/helm-charts
 #     name: capi-cilium
-#     version: 1.1.0
+#     version: 1.1.1
 #
 #   certManager:
 #     repo: https://charts.jetstack.io
