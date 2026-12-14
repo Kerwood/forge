@@ -1,0 +1,46 @@
+name: PR
+
+# Checks a pull request with the Dagger module in .dagger. Pushes nothing.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  DAGGER_VERSION: "0.21.12"
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Tests
+            call: test
+          - name: Lint
+            call: lint
+          - name: Formatting
+            call: fmt
+          - name: go.mod tidy
+            call: mod-tidy
+          - name: Vulnerabilities
+            call: govulncheck
+          - name: Generated templ code
+            call: check-templ
+          - name: Generated CSS
+            call: check-css
+          - name: Helm chart
+            call: lint-chart
+          - name: Image builds
+            call: image sync
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dagger/dagger-for-github@v8.4.1
+        with:
+          call: ${{ matrix.call }}
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+          version: ${{ env.DAGGER_VERSION }}

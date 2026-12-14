@@ -20,7 +20,7 @@ func TestDeleteProxyServices(t *testing.T) {
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/reverse-proxies/services":
-			json.NewEncoder(w).Encode([]proxyService{
+			err := json.NewEncoder(w).Encode([]proxyService{
 				{ID: "1", Name: "k8s.banana.demo.whoami", Domain: "whoami.example.com"},
 				{ID: "2", Name: "k8s.banana.apps.grafana", Domain: "grafana.example.com"},
 				// Another cluster whose name starts with banana.
@@ -28,6 +28,9 @@ func TestDeleteProxyServices(t *testing.T) {
 				// Made by hand in the dashboard.
 				{ID: "4", Name: "gocron.example.com", Domain: "gocron.example.com"},
 			})
+			if err != nil {
+				t.Error(err)
+			}
 		case r.Method == http.MethodDelete:
 			mu.Lock()
 			deletedIDs = append(deletedIDs, r.URL.Path[len("/api/reverse-proxies/services/"):])

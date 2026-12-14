@@ -32,6 +32,8 @@ func TestDownloadButton(t *testing.T) {
 
 	// For a look in the browser: FORGE_PREVIEW=file.html go test -run TestDownloadButton
 	if out := os.Getenv("FORGE_PREVIEW"); out != "" {
-		os.WriteFile(out, []byte(`<html class="dark"><link rel="stylesheet" href="app.css"><body class="bg-background p-8"><div class="flex gap-2">`+ready+waiting+`</div></body></html>`), 0o644)
+		if err := os.WriteFile(out, []byte(`<html class="dark"><link rel="stylesheet" href="app.css"><body class="bg-background p-8"><div class="flex gap-2">`+ready+waiting+`</div></body></html>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

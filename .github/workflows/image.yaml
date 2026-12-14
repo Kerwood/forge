@@ -1,12 +1,10 @@
 name: Image
 
-# Tests Forge and builds the image with the Dagger module in .dagger.
-#   pull request  tests and builds the image, pushes nothing
+# Tests Forge and pushes the image with the Dagger module in .dagger. Pull
+# requests are checked by the PR workflow.
 #   main          pushes ghcr.io/kerwood/forge:latest and :sha-<commit>
 #   tag v1.2.3    pushes ghcr.io/kerwood/forge:1.2.3, the chart's appVersion
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
     tags: ['v*']
@@ -31,21 +29,8 @@ jobs:
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
           version: ${{ env.DAGGER_VERSION }}
 
-  build:
-    name: Build image
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dagger/dagger-for-github@v8.4.1
-        with:
-          call: image sync
-          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
-          version: ${{ env.DAGGER_VERSION }}
-
   publish:
     name: Build and push image
-    if: github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-latest
     steps:

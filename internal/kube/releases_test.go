@@ -12,8 +12,12 @@ func secretField(t *testing.T, release string) string {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
-	zw.Write([]byte(release))
-	zw.Close()
+	if _, err := zw.Write([]byte(release)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	helm := base64.StdEncoding.EncodeToString(buf.Bytes())
 	return base64.StdEncoding.EncodeToString([]byte(helm))
 }

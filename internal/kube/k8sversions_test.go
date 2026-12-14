@@ -33,7 +33,9 @@ func TestKubeletTags(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
-			json.NewEncoder(w).Encode(map[string]string{"token": "t0k"})
+			if err := json.NewEncoder(w).Encode(map[string]string{"token": "t0k"}); err != nil {
+				t.Error(err)
+			}
 		case "/v2/siderolabs/kubelet/tags/list":
 			if r.Header.Get("Authorization") != "Bearer t0k" {
 				http.Error(w, "no token", http.StatusUnauthorized)
@@ -43,7 +45,9 @@ func TestKubeletTags(t *testing.T) {
 			if last == "" {
 				w.Header().Set("Link", `</v2/siderolabs/kubelet/tags/list?last=v1.36.8&n=1000>; rel="next"`)
 			}
-			json.NewEncoder(w).Encode(map[string]any{"tags": pages[last]})
+			if err := json.NewEncoder(w).Encode(map[string]any{"tags": pages[last]}); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, r)
 		}

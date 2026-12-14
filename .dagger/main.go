@@ -10,6 +10,7 @@ import (
 	"context"
 	"dagger/forge/internal/dagger"
 	"fmt"
+	"regexp"
 	"time"
 )
 
@@ -19,6 +20,9 @@ const (
 	// runAsNonRoot.
 	runtimeUID = "65532"
 )
+
+// The Tailwind version in the Justfile, which just css builds with.
+var tailwindVersionRe = regexp.MustCompile(`(?m)^tailwind_version := "(v[0-9.]+)"`)
 
 type Forge struct{}
 
@@ -68,6 +72,119 @@ func (m *Forge) Test(
 	source *dagger.Directory,
 ) error {
 	return dag.Go().Test(ctx, source)
+}
+
+// Checks that the Go code is formatted with gofmt -s.
+func (m *Forge) Fmt(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml"]
+	source *dagger.Directory,
+) error {
+	return dag.Go().Fmt(ctx, source)
+}
+
+// Checks that go.mod and go.sum are tidy.
+func (m *Forge) ModTidy(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml"]
+	source *dagger.Directory,
+) error {
+	return dag.Go().ModTidy(ctx, source)
+}
+
+// Checks for known vulnerabilities in code Forge calls.
+func (m *Forge) Govulncheck(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml"]
+	source *dagger.Directory,
+) error {
+	return dag.Go().Govulncheck(ctx, source)
+}
+
+// Runs golangci-lint.
+func (m *Forge) Lint(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml"]
+	source *dagger.Directory,
+) error {
+	return dag.Go().Lint(ctx, source)
+}
+
+// Checks that the committed *_templ.go files match the .templ files, since
+// the image is built from the committed ones.
+func (m *Forge) CheckTempl(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml"]
+	source *dagger.Directory,
+) error {
+	_, err := dag.Container().
+		From("golang:1").
+		WithMountedCache("/go/pkg/mod", dag.CacheVolume("go-mod")).
+		WithEnvVariable("GOMODCACHE", "/go/pkg/mod").
+		WithMountedCache("/go/build-cache", dag.CacheVolume("go-build")).
+		WithEnvVariable("GOCACHE", "/go/build-cache").
+		WithDirectory("/src", source).
+		WithWorkdir("/src").
+		WithExec([]string{"sh", "-c", `
+cp -r . /before
+go tool templ generate >/dev/null
+diff -r -q --exclude='*.templ' /before . || { echo 'the *_templ.go files are out of date: run just generate'; exit 1; }`}).
+		Sync(ctx)
+	return err
+}
+
+// Checks that the committed app.css matches the classes in the templates,
+// built with the Tailwind version in the Justfile, since the image embeds the
+// committed one.
+func (m *Forge) CheckCss(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml"]
+	source *dagger.Directory,
+) error {
+	justfile, err := source.File("Justfile").Contents(ctx)
+	if err != nil {
+		return err
+	}
+	version := tailwindVersionRe.FindStringSubmatch(justfile)
+	if version == nil {
+		return fmt.Errorf("no tailwind_version in the Justfile")
+	}
+	base := "https://github.com/tailwindlabs/tailwindcss/releases/download/" + version[1]
+	_, err = dag.Container().
+		From("debian:stable-slim").
+		WithFile("/usr/local/bin/tailwindcss", dag.HTTP(base+"/tailwindcss-linux-x64"), dagger.ContainerWithFileOpts{Permissions: 0o755}).
+		WithFile("/sha256sums.txt", dag.HTTP(base+"/sha256sums.txt")).
+		WithExec([]string{"sh", "-c", `grep 'tailwindcss-linux-x64$' /sha256sums.txt | awk '{print $1"  /usr/local/bin/tailwindcss"}' | sha256sum -c -`}).
+		WithDirectory("/src", source).
+		WithWorkdir("/src").
+		WithExec([]string{"tailwindcss", "-i", "assets/css/globals.css", "-o", "/app.css", "--minify"}).
+		WithExec([]string{"sh", "-c", `cmp -s /app.css internal/web/static/app.css || { echo 'internal/web/static/app.css is out of date: run just css'; exit 1; }`}).
+		Sync(ctx)
+	return err
+}
+
+// Lints the Helm chart, and renders it with config.example.yaml as its
+// values, like just chart.
+func (m *Forge) LintChart(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=["*", "!chart", "!config.example.yaml"]
+	source *dagger.Directory,
+) error {
+	_, err := dag.Container().
+		From("alpine/helm:4.3.3").
+		WithDirectory("/src", source).
+		WithWorkdir("/src").
+		WithExec([]string{"helm", "lint", "chart", "-f", "config.example.yaml"}).
+		WithExec([]string{"sh", "-c", "helm template forge chart -f config.example.yaml > /dev/null"}).
+		Sync(ctx)
+	return err
 }
 
 // Builds the image and pushes it to ghcr.io/kerwood/forge with each tag.

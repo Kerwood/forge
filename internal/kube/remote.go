@@ -161,16 +161,20 @@ func (r *remotes) watch(ctx context.Context, name string, w *remote) error {
 			w.set(RemoteConnected, nil)
 			r.k.publishCluster(name)
 		}
-		inf.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
+		if _, err := inf.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
 			AddFunc:    publish,
 			UpdateFunc: func(_, o any) { publish(o) },
 			DeleteFunc: publish,
-		})
-		inf.SetWatchErrorHandler(func(_ *toolscache.Reflector, err error) {
+		}); err != nil {
+			return fmt.Errorf("watching %s: %w", gvr.Resource, err)
+		}
+		if err := inf.SetWatchErrorHandler(func(_ *toolscache.Reflector, err error) {
 			if w.set(RemoteUnavailable, err) {
 				r.k.publishCluster(name)
 			}
-		})
+		}); err != nil {
+			return fmt.Errorf("watching %s: %w", gvr.Resource, err)
+		}
 		go inf.Run(wctx.Done())
 		if !toolscache.WaitForCacheSync(wctx.Done(), inf.HasSynced) {
 			return fmt.Errorf("watch of %s did not sync", gvr.Resource)

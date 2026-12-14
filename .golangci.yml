@@ -1,0 +1,16 @@
+version: "2"
+
+linters:
+  settings:
+    errcheck:
+      exclude-functions:
+        # Closing a response body: there is nothing to do when it fails.
+        - (io.ReadCloser).Close
+        # Writing an HTTP response: a failed write is a client that went away.
+        - (net/http.ResponseWriter).Write
+        - fmt.Fprint
+        - fmt.Fprintf
+  exclusions:
+    paths:
+      # shadcn-templ's components, copied in by "just add".
+      - components/
