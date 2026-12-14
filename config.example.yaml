@@ -1,10 +1,13 @@
-# Forge's settings. Start Forge with -config <file>.
+# Forge's settings. Start Forge with -config <file>, or use the file as the
+# Helm chart's values: they are Forge's settings, next to the chart's own.
 #
-# Settings marked "required" describe your site and have no default. The rest
-# have built-in defaults, shown here commented out or with their default
-# value. Forge checks the file at startup and lists every problem it finds.
+# Only proxmox.templateID is required. The rest have built-in defaults that
+# fit a home network, 192.168.1.0/24 with BGP to the router, shown here
+# commented out, or set for this example's site. Forge checks the file at
+# startup and lists every problem it finds.
 #
-# Secrets are never read from this file, only from the environment:
+# Secrets are never read from this file, only from the environment, which the
+# Helm chart sets from netbird.apiKey and acme.credentials:
 #   NETBIRD_API_KEY       a NetBird service user's token, for netbird.enabled.
 #   ACME_DNS01_<KEY>      the DNS provider's credentials for acme.dns01, which
 #                         go into each cluster as the Secret acme-dns01:
@@ -25,10 +28,11 @@
 namespace: clusters
 
 proxmox:
-  # Required: the Proxmox nodes VMs may be placed on.
+  # The Proxmox nodes VMs may be placed on. Defaults to [proxmox].
   allowedNodes: [proxmox]
 
-  # Required: the node the Talos template lives on, and its VM ID.
+  # The node the Talos template lives on, by default the first of
+  # allowedNodes, and required, its VM ID.
   sourceNode: proxmox
   templateID: 120
 
@@ -44,50 +48,68 @@ proxmox:
   # percent. Above 100 overcommits memory, 0 turns the check off.
   memoryAdjustment: 85
 
-# The network the cluster nodes are on. It is split into equal slots, one
-# per cluster: a slot holds the cluster's API VIP and its nodes. Slot 0, at
-# the start of the network, is never used for a cluster: it is where the
-# gateway and your other hosts live. With the settings below, a /24 in /28
-# slots:
+# Slots: Forge gives each cluster a slot, a share of two networks.
 #
-#   slot 0   192.168.10.0/28     the gateway and other hosts
-#   slot 1   192.168.10.16/28    VIP .17, nodes .18-.30
-#   slot 2   192.168.10.32/28    VIP .33, nodes .34-.46
+#   1. nodes.network is cut into subnets of nodes.slotSize. Each is a slot,
+#      and holds a cluster's API VIP and its nodes. Their number is the
+#      number of slots: a /24 in /28 subnets is 2^(28-24) = 16 slots.
+#   2. loadBalancers.network is cut into that same number of subnets, the
+#      pools, and slot n gets the nth: a /20 in 16 pools is 16 /24 pools,
+#      since 16 = 2^4 and 20+4 = 24.
+#
+# Slot 0, at the start of both networks, is never used for a cluster: it is
+# where the gateway and your other hosts live. So 16 slots are 15 clusters.
+# With the settings below:
+#
+#   slot   nodes               pool             holds
+#   0      192.168.10.0/28     10.100.0.0/24    the gateway and other hosts
+#   1      192.168.10.16/28    10.100.1.0/24    VIP .17, nodes .18-.30
+#   2      192.168.10.32/28    10.100.2.0/24    VIP .33, nodes .34-.46
 #   ...
-#   slot 15  192.168.10.240/28   VIP .241, nodes .242-.254
+#   15     192.168.10.240/28   10.100.15.0/24   VIP .241, nodes .242-.254
+#
+# Changing nodes.network or slotSize changes the number of slots, and so the
+# size of every pool: /27 slots on the same /24 are 8 slots, which cut the
+# /20 into /23 pools.
 nodes:
-  # Required: the node network.
+  # The node network. Defaults to 192.168.1.0/24.
   network: 192.168.10.0/24
 
-  # Required: the node network's gateway. It must be in slot 0.
+  # The node network's gateway. It must be in slot 0. Defaults to the
+  # network's first address.
   gateway: 192.168.10.1
 
   # The VLAN tag of the node network. 0 is untagged.
   vlan: 0
 
-  # Required: the DNS servers the nodes use.
+  # The DNS servers the nodes use. Defaults to [1.1.1.1, 8.8.8.8].
   dnsServers: [8.8.8.8]
 
   # The nodes' network interface in Talos, for the control plane VIP and
   # L2 announcements.
   interface: eth0
 
-  # The size of a slot, as a prefix length. A /28 has 13 node IPs, of which 2
-  # are kept free for rolling updates, so clusters of up to 11 nodes. A /27
-  # holds up to 27 nodes, with half the slots. Existing clusters keep their
-  # addresses when this changes: new clusters skip any slot that overlaps
-  # them, until they are deleted.
+  # The size of a slot's node subnet, as a prefix length. It also sets how
+  # many slots there are, and so how many pools loadBalancers.network is cut
+  # into, see Slots above. A /28 has 13 node IPs, of which 2 are kept free
+  # for rolling updates, so clusters of up to 11 nodes. A /27 holds up to 27
+  # nodes, with half the slots, and pools twice the size. Existing clusters
+  # keep their addresses when this changes: new clusters skip any slot that
+  # overlaps them, until they are deleted.
   slotSize: 28
 
 # The IPs of LoadBalancer Services, like each cluster's default Gateway.
 loadBalancers:
-  # Required: the network they come from. It is split into one pool per
-  # slot, and slot n gets the nth: this /20 in 16 slots gives /24 pools,
-  # 10.100.1.0/24 for slot 1. Each pool must be a /29 or larger.
+  # The network they come from, 10.100.0.0/20 by default, which suits BGP:
+  # with l2, set it in the nodes' subnet. It is cut into one pool per slot,
+  # as many as nodes.network has slots of slotSize, see Slots above: with 16
+  # slots this /20 gives /24 pools, 10.100.1.0/24 for slot 1. Each pool must
+  # be a /29 or larger.
   network: 10.100.0.0/20
 
-  # How new clusters make them reachable. Each cluster keeps the way it was
-  # created with.
+  # How every cluster makes them reachable. Pick it before creating
+  # clusters: Forge won't start while clusters exist that were created with
+  # the other, since their pools only work the way they were made for.
   #   bgp  the nodes announce them to the router over BGP, with the settings
   #        below. network can be any range the router accepts routes in.
   #   l2   a node answers ARP for each IP on the node network, like a VIP,
@@ -96,14 +118,14 @@ loadBalancers:
   #          nodes.network: 192.168.10.0/25, loadBalancers.network: 192.168.10.128/25
   announce: bgp
 
-  # BGP: the nodes announce the LoadBalancer IPs to the peers. Required with
-  # announce: bgp, and while clusters made with BGP exist.
+  # BGP: the nodes announce the LoadBalancer IPs to the peers. Only used with
+  # announce: bgp.
   bgp:
-    # Required: the nodes' ASN.
+    # The nodes' ASN. Defaults to 64513.
     localASN: 64513
 
-    # Required: the peers, usually the node network's router, with unique
-    # names and addresses.
+    # The peers, with unique names and addresses. Defaults, with announce:
+    # bgp, to the node network's gateway in ASN 64512, as here.
     peers:
       - name: router
         address: 192.168.10.1
@@ -123,22 +145,25 @@ loadBalancers:
 talos:
   version: v1.14.7
 
-  # Required: the Image Factory schematic ID, from factory.talos.dev, which
-  # sets the system extensions, like qemu-guest-agent. The installer is
-  # factory.talos.dev/nocloud-installer/<schematic>:<version>.
-  schematic: ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515
-
-  # Optional: your own installer image, like a mirror of the Image Factory,
-  # used instead of the schematic. Leave out the tag, Forge adds the Talos
-  # version, so this becomes registry.example.com/siderolabs/installer:v1.14.7.
+  # The installer image, without the schematic and the tag, which Forge adds:
+  # the installer is <installerImage>/<schematic>:<version>. Defaults to the
+  # Image Factory's. A mirror of the Image Factory works the same; for an
+  # image of your own, set schematic to "", and this becomes
+  # registry.example.com/siderolabs/installer:v1.14.7.
+  installerImage: factory.talos.dev/nocloud-installer
   # installerImage: registry.example.com/siderolabs/installer
+
+  # The Image Factory schematic ID, from factory.talos.dev, which sets the
+  # system extensions. This is the default, with only qemu-guest-agent, which
+  # Proxmox needs to see a VM's addresses.
+  schematic: ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515
 
   # The disk Talos installs to, on every node. /dev/sda is the first SCSI
   # disk, which is what Proxmox VMs get by default.
   installDisk: /dev/sda
 
-  # The Talos cloud controller manager. Empty is the newest release for the
-  # Talos minor version, found at startup.
+  # The Talos cloud controller manager. Empty, the default, is the newest
+  # release for the Talos minor version, found at startup. Set it to pin one:
   # ccmManifest: https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml
 
 kubernetes:
@@ -153,7 +178,8 @@ kubernetes:
   default: v1.36
 
   # Or a fixed list of versions instead of looking them up. They must be
-  # versions the Talos version supports.
+  # versions the Talos version supports, and should be ones the Cilium in
+  # charts.cilium supports too, see Cilium's Kubernetes compatibility table.
   # versions:
   #   - v1.36.7
   #   - v1.37.3
@@ -185,9 +211,9 @@ workers:
 #                  Names and access                  #
 ######################################################
 
-# The main domain. Optional. The DNS zone defaults to k8s.<domain> and the
-# NetBird proxy domain to <domain>. Without a domain or dns.zone, the Gateways
-# get no hostname and no certificate.
+# The main domain. Optional: without a domain or dns.zone, the Gateways get no
+# hostname and no certificate. The DNS zone defaults to k8s.<domain> and the
+# NetBird proxy domain to <domain>.
 domain: example.org
 
 # The DNS zone the clusters' names are under: <anything>.<cluster>.<zone> is

@@ -25,7 +25,7 @@ func iconStart() icon.Props {
 
 // Toolbar is the cluster's actions, right of its name.
 templ Toolbar(name string, c *kube.ClusterView) {
-	<div class="flex flex-wrap items-center gap-2">
+	<div class="ml-auto flex flex-wrap items-center justify-end gap-2">
 		@WorkersAction(name, c)
 		@UpgradeAction(name, c)
 		@HAAction(name, c)

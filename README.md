@@ -77,7 +77,8 @@ add chain=talos-in rule="if (dst in 10.0.96.0/20 && dst-len == 32) { accept }"
 
 With `loadBalancers.announce: l2`, there is no BGP: a node answers ARP for each LoadBalancer IP, so the
 LoadBalancer network must be in the subnet the nodes share with the router, like the other half of it.
-Each cluster keeps the way it was created with.
+It applies to every cluster, so pick it before creating any: Forge won't start while clusters exist
+that were created with the other.
 
 ## Development
 
@@ -114,9 +115,11 @@ files in `internal/kube/testdata/homelab-1`.
 
 ## Deploying
 
+With the Helm chart in `chart/`, in the Cluster API management cluster. The values are Forge's
+settings, so `config.example.yaml` works as a values file; see `chart/README.md`:
+
 ```sh
-just image && docker push ghcr.io/kerwood/forge:latest
-kubectl apply -f deploy/
+helm install forge ./chart -n forge --create-namespace -f values.yaml
 kubectl -n forge port-forward svc/forge 8080:80
 ```
 

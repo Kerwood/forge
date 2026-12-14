@@ -37,10 +37,9 @@ spec:
           matchLabels:
             io.kubernetes.service.namespace: [[ gatewayNamespace ]]
             io.kubernetes.service.name: cilium-gateway-[[ gatewayName ]]
-    # How the LoadBalancer IPs are announced, fixed when the cluster was
-    # created: with BGP, or with L2 announcements, from forge/announce. A
-    # cluster without it is from before L2, and uses BGP.
-    {{- $l2 := eq (index .Cluster.metadata.annotations "forge/announce") "l2" }}
+    # How the LoadBalancer IPs are announced, the same in every cluster: with
+    # BGP, or with L2 announcements, from loadBalancers.announce.
+    {{- $l2 := [[ eq .LoadBalancers.Announce "l2" ]] }}
     {{- $hubble := eq (index .Cluster.metadata.annotations "forge/hubble") "true" }}
     {{- if $l2 }}
     announce: l2

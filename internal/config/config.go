@@ -56,7 +56,8 @@ type Config struct {
 type Proxmox struct {
 	// The Proxmox nodes VMs may be placed on.
 	AllowedNodes []string `json:"allowedNodes"`
-	// The Proxmox node the template lives on, and its VM ID.
+	// The Proxmox node the template lives on, by default the first of
+	// AllowedNodes, and its VM ID.
 	SourceNode string `json:"sourceNode"`
 	TemplateID int    `json:"templateID"`
 	Storage    string `json:"storage"`
@@ -72,7 +73,8 @@ type Proxmox struct {
 type Nodes struct {
 	// The node network, like 10.5.30.0/24.
 	Network string `json:"network"`
-	// The node network's gateway. It must be in slot 0.
+	// The node network's gateway, by default the network's first address. It
+	// must be in slot 0.
 	Gateway string `json:"gateway"`
 	// The VLAN tag of the node network. 0 is untagged.
 	VLAN       int      `json:"vlan"`
@@ -95,11 +97,12 @@ type LoadBalancers struct {
 	// router must accept routes in it from the nodes. With l2 it must be in
 	// the subnet the nodes share with the router.
 	Network string `json:"network"`
-	// How new clusters announce their LoadBalancer IPs: bgp, to the routers
+	// How every cluster announces its LoadBalancer IPs: bgp, to the routers
 	// in BGP, or l2, by answering ARP on the node network, which needs no
-	// BGP router. Each cluster keeps the way it was created with.
+	// BGP router. Forge won't start when clusters exist that were created
+	// with the other.
 	Announce string `json:"announce"`
-	// Only with announce bgp, and while clusters made with BGP exist.
+	// Only used with announce bgp.
 	BGP BGP `json:"bgp"`
 }
 
@@ -159,11 +162,12 @@ func (c Config) PoolBits() int {
 type Talos struct {
 	Version string `json:"version"`
 	// The Image Factory schematic ID, from factory.talos.dev: which system
-	// extensions the image has, like qemu-guest-agent. The installer is
-	// factory.talos.dev/nocloud-installer/<schematic>:<version>.
+	// extensions the image has, like qemu-guest-agent. Empty for an
+	// installer image of your own, with no schematic in its name.
 	Schematic string `json:"schematic"`
-	// An installer image without a tag, instead of the Image Factory's, like
-	// a mirror or a self-built image. The tag is the Talos version.
+	// The installer image, without the schematic and the tag: the installer
+	// is <installerImage>/<schematic>:<version>, or
+	// <installerImage>:<version> without a schematic.
 	InstallerImage string `json:"installerImage"`
 	// The disk Talos installs to.
 	InstallDisk string `json:"installDisk"`
@@ -176,8 +180,8 @@ type Talos struct {
 // Installer is the installer image, with the Talos version as its tag.
 func (t Talos) Installer() string {
 	image := t.InstallerImage
-	if image == "" {
-		image = "factory.talos.dev/nocloud-installer/" + t.Schematic
+	if t.Schematic != "" {
+		image += "/" + t.Schematic
 	}
 	return image + ":" + t.Version
 }
@@ -559,34 +563,50 @@ type WorkerLimits struct {
 	MaxDiskGB    int         `json:"maxDiskGB"`
 }
 
+// QEMUGuestAgentSchematic is the Image Factory schematic with only the
+// qemu-guest-agent extension, which Proxmox needs to see a VM's addresses.
+const QEMUGuestAgentSchematic = "ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515"
+
+// FactoryInstaller is the Image Factory's installer image for Proxmox VMs.
+const FactoryInstaller = "factory.talos.dev/nocloud-installer"
+
 // kerwoodCharts is the repository of Forge's own charts.
 const kerwoodCharts = "https://kerwood.github.io/helm-charts"
 
-// Default returns the built-in settings, which fit any site. The settings
-// that describe the site are empty, and the config file has to set them, see
-// validate.
+// Default returns the built-in settings, which fit a home network: only
+// proxmox.templateID has to be set. Settings that follow from others are
+// empty here, and derive fills them in.
 func Default() Config {
 	return Config{
 		Namespace: "clusters",
 		Proxmox: Proxmox{
+			AllowedNodes:     []string{"proxmox"},
 			Storage:          "local-zfs",
 			Format:           "raw",
 			Bridge:           "vmbr0",
 			MemoryAdjustment: 85,
 		},
+		// A home router's usual network, and a private range for the
+		// LoadBalancer IPs, which the router learns over BGP.
 		Nodes: Nodes{
-			Interface: "eth0",
-			SlotSize:  28,
+			Network:    "192.168.1.0/24",
+			DNSServers: []string{"1.1.1.1", "8.8.8.8"},
+			Interface:  "eth0",
+			SlotSize:   28,
 		},
 		LoadBalancers: LoadBalancers{
+			Network:  "10.100.0.0/20",
 			Announce: AnnounceBGP,
 			BGP: BGP{
-				Timers: Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
+				LocalASN: DefaultLocalASN,
+				Timers:   Timers{ConnectRetryTimeSeconds: 5, HoldTimeSeconds: 9, KeepAliveTimeSeconds: 3},
 			},
 		},
 		Talos: Talos{
-			Version:     "v1.14.7",
-			InstallDisk: "/dev/sda",
+			Version:        "v1.14.7",
+			Schematic:      QEMUGuestAgentSchematic,
+			InstallerImage: FactoryInstaller,
+			InstallDisk:    "/dev/sda",
 		},
 		Kubernetes: Kubernetes{Minors: 3},
 		Charts: Charts{
@@ -655,7 +675,26 @@ func (c *Config) derive() {
 		}
 	}
 	c.DNS.Zone = strings.TrimSuffix(strings.ToLower(c.DNS.Zone), ".")
+	// The template is on the first node VMs may be placed on.
+	if p := &c.Proxmox; p.SourceNode == "" && len(p.AllowedNodes) > 0 {
+		c.Proxmox.SourceNode = c.Proxmox.AllowedNodes[0]
+	}
+	// The gateway is the network's first address, like 192.168.1.1.
+	if p, err := c.NodePrefix(); err == nil && c.Nodes.Gateway == "" {
+		c.Nodes.Gateway = p.Addr().Next().String()
+	}
+	// With BGP, the nodes peer with the gateway by default.
+	if b := &c.LoadBalancers.BGP; c.LoadBalancers.Announce == AnnounceBGP && len(b.Peers) == 0 && c.Nodes.Gateway != "" {
+		b.Peers = []Peer{{Name: "router", Address: c.Nodes.Gateway, ASN: DefaultPeerASN}}
+	}
 }
+
+// The default ASNs of the nodes and of the router they peer with: the first
+// two private ASNs.
+const (
+	DefaultPeerASN  = 64512
+	DefaultLocalASN = 64513
+)
 
 var schematicRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -704,9 +743,10 @@ func (c Config) validate() []error {
 	}
 	errs = append(errs, c.validateNetworks()...)
 
-	if c.Talos.Schematic == "" && c.Talos.InstallerImage == "" {
-		add("talos.schematic is required, the Image Factory schematic ID from factory.talos.dev")
-	} else if c.Talos.InstallerImage == "" && !schematicRe.MatchString(c.Talos.Schematic) {
+	required("talos.installerImage", c.Talos.InstallerImage)
+	if c.Talos.Schematic == "" && c.Talos.InstallerImage == FactoryInstaller {
+		add("talos.schematic is required with the Image Factory's installer, the schematic ID from factory.talos.dev")
+	} else if c.Talos.Schematic != "" && !schematicRe.MatchString(c.Talos.Schematic) {
 		add("talos.schematic: %q is not a schematic ID, 64 hex characters", c.Talos.Schematic)
 	}
 	if strings.Contains(c.Talos.InstallerImage, "@") || strings.Contains(path.Base(c.Talos.InstallerImage), ":") {
@@ -729,9 +769,9 @@ func (c Config) validate() []error {
 		}
 	}
 
-	// Only needed for BGP, unless set, for clusters made with BGP before.
-	if b := c.LoadBalancers.BGP; c.LoadBalancers.Announce == AnnounceBGP || b.LocalASN != 0 || len(b.Peers) > 0 {
-		errs = append(errs, b.validate()...)
+	// Only used with BGP.
+	if c.LoadBalancers.Announce == AnnounceBGP {
+		errs = append(errs, c.LoadBalancers.BGP.validate()...)
 	}
 	errs = append(errs, c.Charts.validate()...)
 
@@ -793,7 +833,8 @@ func (c Config) validateNetworks() []error {
 	gw, gwErr := netip.ParseAddr(n.Gateway)
 	switch {
 	case n.Gateway == "":
-		add("nodes.gateway is required")
+		// Only without a valid node network, which is reported above: the
+		// gateway defaults to its first address.
 	case gwErr != nil || !gw.Is4():
 		add("nodes.gateway: %q is not an IPv4 address", n.Gateway)
 	case err == nil && !nodes.Contains(gw):

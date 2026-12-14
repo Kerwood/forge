@@ -54,3 +54,9 @@ test: generate
 
 image: generate
     docker build -t {{image}} .
+
+# Lint the Helm chart in chart/, and render it with config.example.yaml as
+# its values
+chart:
+    helm lint chart -f config.example.yaml
+    helm template forge chart -f config.example.yaml > /dev/null

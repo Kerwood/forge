@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -346,20 +347,35 @@ func clusterAnnounce(c *unstructured.Unstructured) string {
 	return config.AnnounceBGP
 }
 
-// checkBGPClusters refuses to start when a cluster uses BGP, but the bgp
-// settings it needs are gone, which would break its Cilium.
-func (k *Kube) checkBGPClusters(ctx context.Context) error {
-	if k.config.LoadBalancers.BGP.LocalASN != 0 {
-		return nil
-	}
+// checkAnnounce refuses to start when clusters were created with another
+// loadBalancers.announce than the site's. Every cluster's Cilium follows the
+// setting, and a cluster's LoadBalancer pool only works with the way it was
+// made for: an L2 pool is in the node network's subnet, a BGP pool usually
+// isn't.
+func (k *Kube) checkAnnounce(ctx context.Context) error {
 	list := newList(ClusterGVK)
 	if err := k.client.List(ctx, list, client.InNamespace(k.config.Namespace)); err != nil {
 		return fmt.Errorf("listing clusters: %w", err)
 	}
-	for i := range list.Items {
-		if c := &list.Items[i]; clusterAnnounce(c) == config.AnnounceBGP {
-			return fmt.Errorf("the cluster %s announces its LoadBalancer IPs with BGP, so the bgp settings are needed until it is deleted", c.GetName())
+	return announceMismatch(k.config.LoadBalancers.Announce, list.Items)
+}
+
+// announceMismatch names the clusters created with another announce.
+func announceMismatch(announce string, clusters []unstructured.Unstructured) error {
+	var names []string
+	for i := range clusters {
+		if c := &clusters[i]; clusterAnnounce(c) != announce {
+			names = append(names, c.GetName())
 		}
 	}
-	return nil
+	if len(names) == 0 {
+		return nil
+	}
+	other := config.AnnounceBGP
+	if announce == config.AnnounceBGP {
+		other = config.AnnounceL2
+	}
+	return fmt.Errorf("loadBalancers.announce is %s, but these clusters were created with %s: %s. "+
+		"Every cluster announces its LoadBalancer IPs the same way, so delete them, or set announce back to %s",
+		announce, other, strings.Join(names, ", "), other)
 }

@@ -1,0 +1,10 @@
+{{- include "forge.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "forge.fullname" . }}
+  labels:
+    {{- include "forge.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "forge.config" . | nindent 4 }}

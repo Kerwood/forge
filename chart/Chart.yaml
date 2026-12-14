@@ -1,0 +1,7 @@
+apiVersion: v2
+name: forge
+description: A web console for creating Talos Kubernetes clusters on Proxmox with Cluster API. Runs in the Cluster API management cluster.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/kerwood/forge

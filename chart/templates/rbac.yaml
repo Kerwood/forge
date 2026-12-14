@@ -1,18 +1,22 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: forge
-  namespace: forge
+  name: {{ include "forge.fullname" . }}
+  labels:
+    {{- include "forge.labels" . | nindent 4 }}
 ---
-# Everything the console does is in the clusters namespace, so a Role is
-# enough. The console can't see or change anything outside it.
+# Everything Forge does is in the namespace that holds the clusters, so a
+# Role there is enough: Forge can't see or change anything outside it. The
+# namespace must exist.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: forge
-  namespace: clusters
+  name: {{ include "forge.fullname" . }}
+  namespace: {{ include "forge.clustersNamespace" . }}
+  labels:
+    {{- include "forge.labels" . | nindent 4 }}
 rules:
-  # The resources the console creates for a cluster, and watches.
+  # The resources Forge creates for a cluster, and watches.
   - apiGroups: [cluster.x-k8s.io]
     resources: [clusters]
     verbs: [get, list, watch, create, patch, update, delete]
@@ -35,14 +39,14 @@ rules:
   - apiGroups: [infrastructure.cluster.x-k8s.io]
     resources: [proxmoxmachines]
     verbs: [get, list, watch]
-  # The shared add-ons: HelmChartProxies, and the ClusterResourceSets with the
-  # NetBird key and the DNS provider's credentials. Delete, for an add-on turned off,
-  # like OIDC discovery without a DNS zone. Also the per-cluster releases the
-  # HelmChartProxies create.
+  # The shared add-ons: HelmChartProxies, and the ClusterResourceSets with
+  # the NetBird key and the DNS provider's credentials. Delete, for an add-on
+  # that is turned off.
   - apiGroups: [addons.cluster.x-k8s.io]
     resources: [helmchartproxies, clusterresourcesets]
     verbs: [get, create, patch, update, delete]
-  # Patch, to nudge an add-on that waits for another, see nudge.go.
+  # The per-cluster releases of the HelmChartProxies. Patch, to nudge an
+  # add-on that waits for another.
   - apiGroups: [addons.cluster.x-k8s.io]
     resources: [helmreleaseproxies]
     verbs: [get, list, watch, patch]
@@ -65,13 +69,15 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: forge
-  namespace: clusters
+  name: {{ include "forge.fullname" . }}
+  namespace: {{ include "forge.clustersNamespace" . }}
+  labels:
+    {{- include "forge.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: forge
+  name: {{ include "forge.fullname" . }}
 subjects:
   - kind: ServiceAccount
-    name: forge
-    namespace: forge
+    name: {{ include "forge.fullname" . }}
+    namespace: {{ .Release.Namespace }}

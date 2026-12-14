@@ -1,0 +1,20 @@
+Forge creates clusters in the namespace {{ include "forge.clustersNamespace" . }}.
+
+Open the console:
+{{- if .Values.ingress.enabled }}
+  http{{ if .Values.ingress.tlsSecret }}s{{ end }}://{{ .Values.ingress.host }}
+{{- else if .Values.httpRoute.enabled }}
+  {{- range .Values.httpRoute.hostnames }}
+  https://{{ . }}
+  {{- end }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "forge.fullname" . }} 8080:{{ .Values.service.port }}
+  http://localhost:8080
+{{- end }}
+
+It has no login: keep it off the internet, or put an authenticating proxy in front of it.
+{{- if include "forge.dnsServer" . }}
+
+Forward DNS for the clusters' zone to the Service {{ include "forge.fullname" . }}-dns
+{{- if eq .Values.dnsService.type "NodePort" }} on any node's port {{ .Values.dnsService.nodePort | default "(see the Service)" }}{{ end }}.
+{{- end }}

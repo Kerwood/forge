@@ -22,8 +22,8 @@ metadata:
     forge/gateway-ip: {{ .Slot.GatewayIP }}
     forge/lb-start: {{ .Slot.ServicesStart }}
     forge/lb-stop: {{ .Slot.ServicesStop }}
-    # How the LoadBalancer IPs are announced, bgp or l2, read by the shared
-    # Cilium HelmChartProxy.
+    # How the LoadBalancer IPs were announced when the cluster was created,
+    # bgp or l2: Forge won't start with the other, see checkAnnounce.
     forge/announce: {{ .Config.LoadBalancers.Announce }}
     {{- if .OIDCDiscovery }}
     # Whether OIDC discovery is also public through NetBird, see issuer.go.

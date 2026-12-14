@@ -27,32 +27,124 @@ func TestExampleIsValid(t *testing.T) {
 	}
 }
 
-// The ConfigMap in deploy/ holds the same settings as the example.
-func TestDeployConfigMatchesExample(t *testing.T) {
-	manifests, err := os.ReadFile("../../deploy/deployment.yaml")
+// The Helm chart's values hold Forge's settings next to the chart's own,
+// written out to guide the reader. They must load, and give what Forge's
+// defaults give, except for the names: the chart shows example.org.
+func TestChartValues(t *testing.T) {
+	data, err := os.ReadFile("../../chart/values.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	example, err := os.ReadFile("../../config.example.yaml")
+	var values map[string]any
+	if err := yaml.Unmarshal(data, &values); err != nil {
+		t.Fatal(err)
+	}
+	// The chart's own values, forge.chartKeys in chart/templates/_helpers.tpl,
+	// and the secrets, which the chart leaves out of the config file.
+	for _, k := range []string{"image", "imagePullSecrets", "service", "dnsService", "ingress", "httpRoute",
+		"resources", "podAnnotations", "podLabels", "nodeSelector", "tolerations", "affinity"} {
+		delete(values, k)
+	}
+	delete(values["netbird"].(map[string]any), "apiKey")
+	delete(values["netbird"].(map[string]any), "existingSecret")
+	delete(values["acme"].(map[string]any), "credentials")
+	delete(values["acme"].(map[string]any), "existingSecret")
+	// The one setting the values leave to the user.
+	values["proxmox"].(map[string]any)["templateID"] = 9000
+	settings, err := yaml.Marshal(values)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, doc := range strings.Split(string(manifests), "\n---\n") {
-		var cm struct {
-			Kind string            `json:"kind"`
-			Data map[string]string `json:"data"`
+	got, err := load(t, string(settings))
+	if err != nil {
+		t.Fatalf("chart/values.yaml: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "defaults.yaml")
+	if err := os.WriteFile(path, []byte("domain: example.org\nproxmox:\n  templateID: 9000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Path, want.Path = "", ""
+	if g, w := nonEmpty(t, got), nonEmpty(t, want); !reflect.DeepEqual(g, w) {
+		gy, _ := yaml.Marshal(g)
+		wy, _ := yaml.Marshal(w)
+		t.Errorf("chart/values.yaml gives other settings than Forge's defaults:\n%s\nwant:\n%s", gy, wy)
+	}
+}
+
+// The chart's values show the add-on charts commented out, since Forge
+// manages them: the versions they show must be the ones Forge ships with.
+func TestChartValuesCharts(t *testing.T) {
+	data, err := os.ReadFile("../../chart/values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var block []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "# charts:" {
+			block = append(block, "charts:")
+		} else if len(block) > 0 && (line == "#" || strings.HasPrefix(line, "#  ")) {
+			block = append(block, strings.TrimPrefix(strings.TrimPrefix(line, "#"), " "))
+		} else if len(block) > 0 {
+			break
 		}
-		if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
-			t.Fatal(err)
-		}
-		if cm.Kind == "ConfigMap" {
-			if strings.TrimSpace(cm.Data["config.yaml"]) != strings.TrimSpace(string(example)) {
-				t.Error("the ConfigMap's config.yaml differs from config.example.yaml")
+	}
+	if len(block) == 0 {
+		t.Fatal("chart/values.yaml has no commented-out charts section")
+	}
+	var got Config
+	if err := yaml.UnmarshalStrict([]byte(strings.Join(block, "\n")), &got); err != nil {
+		t.Fatalf("the commented-out charts section: %v", err)
+	}
+	if !reflect.DeepEqual(got.Charts, Default().Charts) {
+		t.Errorf("the commented-out charts in chart/values.yaml differ from Forge's:\n%+v\nwant:\n%+v", got.Charts, Default().Charts)
+	}
+}
+
+// nonEmpty is the settings as a map without the empty values, so an empty
+// list in the values is the same as a setting left out.
+func nonEmpty(t *testing.T, cfg Config) any {
+	data, err := yaml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m any
+	if err := yaml.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	var prune func(v any) any
+	prune = func(v any) any {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				if e = prune(e); e == nil {
+					delete(v, k)
+				} else {
+					v[k] = e
+				}
 			}
-			return
+			if len(v) == 0 {
+				return nil
+			}
+		case []any:
+			if len(v) == 0 {
+				return nil
+			}
+		case string:
+			if v == "" {
+				return nil
+			}
+		case float64:
+			if v == 0 {
+				return nil
+			}
 		}
+		return v
 	}
-	t.Error("no ConfigMap in deploy/deployment.yaml")
+	return prune(m)
 }
 
 func TestNoConfigFile(t *testing.T) {
@@ -68,15 +160,107 @@ func TestRequiredSettings(t *testing.T) {
 	}
 	_, err := Load(path)
 	if err == nil {
-		t.Fatal("a file without the site settings should be refused")
+		t.Fatal("a file without the template ID should be refused")
 	}
 	for _, field := range []string{
-		"proxmox.allowedNodes", "proxmox.sourceNode", "proxmox.templateID", "nodes.network", "nodes.gateway",
-		"nodes.dnsServers", "loadBalancers.network", "talos.schematic", "loadBalancers.bgp.localASN", "loadBalancers.bgp.peers",
+		"proxmox.templateID",
 	} {
 		if !strings.Contains(err.Error(), field) {
 			t.Errorf("the error should name %s, got:\n%v", field, err)
 		}
+	}
+	// These have defaults, or follow from other settings.
+	for _, field := range []string{"proxmox.allowedNodes", "proxmox.sourceNode", "nodes.network", "nodes.gateway", "nodes.dnsServers",
+		"loadBalancers.network", "loadBalancers.bgp", "talos.schematic"} {
+		if strings.Contains(err.Error(), field) {
+			t.Errorf("the error shouldn't name %s, got:\n%v", field, err)
+		}
+	}
+}
+
+// The smallest site is the template: the rest has defaults, or follows from
+// other settings.
+func TestSiteDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("proxmox:\n  templateID: 9000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Nodes.Network != "192.168.1.0/24" || cfg.LoadBalancers.Network != "10.100.0.0/20" || cfg.LoadBalancers.Announce != AnnounceBGP {
+		t.Errorf("the networks should be 192.168.1.0/24 and 10.100.0.0/20 with BGP, got %+v", cfg.LoadBalancers)
+	}
+	want := BGP{LocalASN: 64513, Peers: []Peer{{Name: "router", Address: "192.168.1.1", ASN: 64512}}, Timers: Default().LoadBalancers.BGP.Timers}
+	if !reflect.DeepEqual(cfg.LoadBalancers.BGP, want) {
+		t.Errorf("the nodes should peer with the gateway, got %+v", cfg.LoadBalancers.BGP)
+	}
+	if p := cfg.Proxmox; !slices.Equal(p.AllowedNodes, []string{"proxmox"}) || p.SourceNode != "proxmox" {
+		t.Errorf("VMs should go on proxmox, the template too, got %v and %q", p.AllowedNodes, p.SourceNode)
+	}
+	if n := cfg.Nodes; n.Gateway != "192.168.1.1" || !slices.Equal(n.DNSServers, []string{"1.1.1.1", "8.8.8.8"}) {
+		t.Errorf("the gateway should be the network's first address, with public DNS servers, got %q and %v", n.Gateway, n.DNSServers)
+	}
+	if got := cfg.Talos.Installer(); got != "factory.talos.dev/nocloud-installer/"+QEMUGuestAgentSchematic+":v1.14.7" {
+		t.Errorf("the installer should have the qemu-guest-agent extension, got %s", got)
+	}
+
+	cfg, err = load(t, "proxmox:\n  allowedNodes: [pve2, pve1]\n  templateID: 9000\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxmox.SourceNode != "pve2" {
+		t.Errorf("the template should be on the first allowed node, got %q", cfg.Proxmox.SourceNode)
+	}
+	cfg, err = load(t, "proxmox:\n  allowedNodes: [pve2]\n  sourceNode: pve9\n  templateID: 9000\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxmox.SourceNode != "pve9" {
+		t.Errorf("a set source node should stay, got %q", cfg.Proxmox.SourceNode)
+	}
+
+	// The peer follows the gateway, and set BGP settings are kept.
+	cfg, err = load(t, "nodes:\n  network: 10.0.0.0/24\nloadBalancers:\n  bgp:\n    localASN: 65001\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := cfg.LoadBalancers.BGP; b.LocalASN != 65001 || len(b.Peers) != 1 || b.Peers[0].Address != "10.0.0.1" {
+		t.Errorf("the peer should be 10.0.0.1, with the ASN kept, got %+v", b)
+	}
+	if cfg.Nodes.Gateway != "10.0.0.1" {
+		t.Errorf("the default gateway should follow the network, got %s", cfg.Nodes.Gateway)
+	}
+
+	// The default gateway follows a network it would be outside slot 0 of,
+	// stays where it fits, and a gateway that is set stays, even outside it.
+	for network, want := range map[string]string{"192.168.0.0/23": "192.168.0.1", "192.168.1.0/25": "192.168.1.1"} {
+		cfg, err = load(t, "nodes:\n  network: "+network+"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Nodes.Gateway != want {
+			t.Errorf("the default gateway in %s should be %s, got %s", network, want, cfg.Nodes.Gateway)
+		}
+	}
+	if _, err := load(t, "nodes:\n  network: 10.0.0.0/24\n  gateway: 10.0.1.1\n"); err == nil || !strings.Contains(err.Error(), "outside the node network") {
+		t.Errorf("a gateway outside the network should be refused, got %v", err)
+	}
+
+	// With L2 there is no BGP to fill in.
+	cfg, err = load(t, "nodes:\n  network: 192.168.1.0/25\nloadBalancers:\n  network: 192.168.1.128/25\n  announce: l2\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := cfg.LoadBalancers.BGP; len(b.Peers) != 0 {
+		t.Errorf("L2 should get no BGP peer, got %+v", b)
+	}
+
+	// With L2 the BGP settings aren't used, so they aren't checked.
+	l2 := "nodes:\n  network: 192.168.1.0/25\nloadBalancers:\n  network: 192.168.1.128/25\n  announce: l2\n  bgp:\n    "
+	if _, err := load(t, l2+"localASN: 65001\n    peers: [{name: r, asn: 2}]\n"); err != nil {
+		t.Errorf("L2 should ignore the BGP settings, got %v", err)
 	}
 }
 
@@ -154,21 +338,29 @@ func TestTalosAndKubernetes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Talos.Installer(); got != "factory.talos.dev/nocloud-installer/"+strings.Repeat("a", 64)+":v1.14.7" {
+	if got := cfg.Talos.Installer(); got != "factory.talos.dev/nocloud-installer/"+QEMUGuestAgentSchematic+":v1.14.7" {
 		t.Errorf("installer %s", got)
 	}
 	if cfg.Kubernetes.Minors != 3 || cfg.Kubernetes.Default != "" || len(cfg.Kubernetes.Versions) != 0 {
 		t.Errorf("by default three minors are looked up: %+v", cfg.Kubernetes)
 	}
-	cfg, err = load(t, "talos:\n  installerImage: registry.example.com/talos/installer\n")
+	cfg, err = load(t, "talos:\n  installerImage: registry.example.com/talos/installer\n  schematic: \"\"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.Talos.Installer(); got != "registry.example.com/talos/installer:v1.14.7" {
 		t.Errorf("an own image gets the version as tag: %s", got)
 	}
+	cfg, err = load(t, "talos:\n  installerImage: registry.example.com/factory/nocloud-installer\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Talos.Installer(); got != "registry.example.com/factory/nocloud-installer/"+QEMUGuestAgentSchematic+":v1.14.7" {
+		t.Errorf("a mirror of the Image Factory gets the schematic: %s", got)
+	}
 	cases := map[string]struct{ yaml, want string }{
 		"bad schematic":    {"talos:\n  schematic: abc\n", "not a schematic ID"},
+		"no schematic":     {"talos:\n  schematic: \"\"\n", "talos.schematic is required with the Image Factory's installer"},
 		"image with a tag": {"talos:\n  installerImage: registry.example.com:5000/installer:v1.14.7\n", "without a tag"},
 		"unknown default":  {"kubernetes:\n  versions: [v1.36.7]\n  default: v1.34\n", "kubernetes.default: v1.34 isn't one of"},
 		"bad default":      {"kubernetes:\n  default: latest\n", "isn't a version like v1.36"},
@@ -355,18 +547,17 @@ func TestDerivedSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DNS.Zone != "" {
-		t.Errorf("without a domain there is no zone, got %q", cfg.DNS.Zone)
+	if cfg.Domain != "" || cfg.DNS.Zone != "" {
+		t.Errorf("without a domain there are no names, got domain %q zone %q", cfg.Domain, cfg.DNS.Zone)
 	}
 }
 
 // The sections of the smallest valid site. A test that sets a section
-// replaces it, except talos, which keeps the installer image.
+// replaces it.
 var siteSections = map[string]string{
 	"proxmox":       "proxmox:\n  allowedNodes: [pve]\n  sourceNode: pve\n  templateID: 100\n",
 	"nodes":         "nodes:\n  network: 192.168.1.0/24\n  gateway: 192.168.1.1\n  dnsServers: [192.168.1.1]\n",
 	"loadBalancers": bgpSection("localASN: 64513\n    peers: [{name: router, address: 192.168.1.1, asn: 64512}]"),
-	"talos":         "talos:\n  schematic: " + strings.Repeat("a", 64) + "\n",
 }
 
 // bgpSection is the loadBalancers section of a site, with these BGP settings,
@@ -379,12 +570,9 @@ func bgpSection(bgp string) string {
 func load(t *testing.T, settings string) (Config, error) {
 	t.Helper()
 	text := settings
-	for _, key := range []string{"proxmox", "nodes", "loadBalancers", "talos"} {
-		switch {
-		case !strings.Contains(settings, key+":\n"):
+	for _, key := range []string{"proxmox", "nodes", "loadBalancers"} {
+		if !strings.Contains(settings, key+":\n") {
 			text += siteSections[key]
-		case key == "talos" && !strings.Contains(settings, "schematic:") && !strings.Contains(settings, "installerImage:"):
-			text = strings.Replace(text, "talos:\n", siteSections["talos"], 1)
 		}
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")

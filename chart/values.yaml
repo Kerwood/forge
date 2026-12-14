@@ -1,0 +1,444 @@
+# Forge's settings and the chart's, in one file.
+#
+# The first part is Forge's own settings, the same as its config file, see
+# config.example.yaml in Forge's repo for a filled-in example. The chart
+# writes them to a ConfigMap, and Forge reads them at startup: the pod
+# restarts when they change.
+#
+# Only proxmox.templateID is required. The rest are filled in for a typical
+# home network: nodes on 192.168.1.0/24, peering BGP with the router at
+# 192.168.1.1, names under example.org. Go through them and change what
+# differs at your site, together with the settings next to it: Forge applies
+# the shared add-ons from these settings to every cluster at startup, so
+# they must be the real ones. A setting you set to "" or leave out gets
+# Forge's default, which the comment gives.
+#
+# Secrets never go in the ConfigMap: netbird.apiKey and acme.credentials, or
+# the existing Secrets that hold them, go in Secrets the pod reads.
+#
+# The second part, "Deployment", is how the chart runs Forge.
+
+######################################################
+#                 Where clusters run                 #
+######################################################
+
+# The namespace in the management cluster that holds every cluster. It must
+# exist: Forge gets a Role inside it, and has no rights anywhere else.
+namespace: clusters
+
+proxmox:
+  # The Proxmox nodes VMs may be placed on.
+  allowedNodes: [proxmox]
+
+  # The node the Talos template lives on. Empty is the first of
+  # allowedNodes.
+  sourceNode: proxmox
+
+  # Required: the VM ID of the Talos template.
+  templateID: 0
+
+  # The Proxmox storage the VM disks go on, and their format: raw for ZFS and
+  # LVM, qcow2 for file storage like NFS or a directory.
+  storage: local-zfs
+  format: raw
+
+  # The Linux bridge the VMs are attached to. The VLAN tag is nodes.vlan.
+  bridge: vmbr0
+
+  # How much of a host's memory the Proxmox provider may hand out to VMs, in
+  # percent. Above 100 overcommits memory, 0 turns the check off.
+  memoryAdjustment: 85
+
+# Slots: Forge gives each cluster a slot, a share of two networks.
+#
+#   1. nodes.network is cut into subnets of nodes.slotSize. Each is a slot,
+#      and holds a cluster's API VIP and its nodes. Their number is the
+#      number of slots: a /24 in /28 subnets is 2^(28-24) = 16 slots.
+#   2. loadBalancers.network is cut into that same number of subnets, the
+#      pools, and slot n gets the nth: a /20 in 16 pools is 16 /24 pools,
+#      since 16 = 2^4 and 20+4 = 24.
+#
+# Slot 0, at the start of both networks, is never used for a cluster: it is
+# where the gateway and your other hosts live. So 16 slots are 15 clusters.
+# With these values:
+#
+#   slot   nodes               pool             holds
+#   0      192.168.1.0/28      10.100.0.0/24    the gateway and other hosts
+#   1      192.168.1.16/28     10.100.1.0/24    VIP .17, nodes .18-.30
+#   2      192.168.1.32/28     10.100.2.0/24    VIP .33, nodes .34-.46
+#   ...
+#   15     192.168.1.240/28    10.100.15.0/24   VIP .241, nodes .242-.254
+#
+# Changing nodes.network or slotSize changes the number of slots, and so the
+# size of every pool: /27 slots on the same /24 are 8 slots, which cut the
+# /20 into /23 pools.
+#
+# Forge's addresses must be free: keep your router's DHCP range in slot 0,
+# or outside the network.
+nodes:
+  # The node network.
+  network: 192.168.1.0/24
+
+  # The node network's gateway, your router. It must be in slot 0. Empty is
+  # the network's first address.
+  gateway: 192.168.1.1
+
+  # The VLAN tag of the node network. 0 is untagged.
+  vlan: 0
+
+  # The DNS servers the nodes use.
+  dnsServers: [1.1.1.1, 8.8.8.8]
+
+  # The nodes' network interface in Talos, for the control plane VIP and
+  # L2 announcements.
+  interface: eth0
+
+  # The size of a slot's node subnet, as a prefix length. It also sets how
+  # many slots there are, and so how many pools loadBalancers.network is cut
+  # into, see Slots above. A /28 has 13 node IPs, of which 2 are kept free
+  # for rolling updates, so clusters of up to 11 nodes. A /27 holds up to 27
+  # nodes, with half the slots, and pools twice the size. Existing clusters
+  # keep their addresses when this changes: new clusters skip any slot that
+  # overlaps them, until they are deleted.
+  slotSize: 28
+
+# The IPs of LoadBalancer Services, like each cluster's default Gateway.
+loadBalancers:
+  # The network they come from. It is cut into one pool per slot, as many as
+  # nodes.network has slots of slotSize, see Slots above: with these
+  # 16 slots this /20 gives /24 pools, 10.100.1.0/24 for slot 1. Each pool
+  # must be a /29 or larger.
+  network: 10.100.0.0/20
+
+  # How every cluster makes them reachable. Pick it before creating
+  # clusters: Forge won't start while clusters exist that were created with
+  # the other, since their pools only work the way they were made for.
+  #   bgp  the nodes announce them to the router over BGP, with the settings
+  #        below. network can be any range the router accepts routes in.
+  #   l2   a node answers ARP for each IP on the node network, like a VIP,
+  #        so no BGP router is needed. network must then be in the subnet the
+  #        nodes share with the router, like the other half of it:
+  #          nodes.network: 192.168.1.0/25, loadBalancers.network: 192.168.1.128/25
+  announce: bgp
+
+  # BGP: the nodes announce the LoadBalancer IPs to the peers. Only used with
+  # announce: bgp. The router must peer with every node in the node network,
+  # in its ASN.
+  bgp:
+    # The nodes' ASN.
+    localASN: 64513
+
+    # The peers, with unique names and addresses. Empty, with announce: bgp,
+    # is the gateway in ASN 64512:
+    #   - name: router
+    #     address: 192.168.1.1
+    #     asn: 64512
+    peers: []
+
+    # How fast a dead node's routes are withdrawn: the peer drops a node after
+    # holdTimeSeconds without a keepalive.
+    timers:
+      connectRetryTimeSeconds: 5
+      holdTimeSeconds: 9
+      keepAliveTimeSeconds: 3
+
+######################################################
+#                 What a cluster is                  #
+######################################################
+
+talos:
+  version: v1.14.7
+
+  # The installer image the nodes install Talos from, without the schematic
+  # and the tag, which Forge adds: the installer is
+  # <installerImage>/<schematic>:<version>, here
+  # factory.talos.dev/nocloud-installer/ce4c98...7515:v1.14.7.
+  # Point it at a mirror of the Image Factory, or at an image of your own
+  # with schematic set to "": registry.example.com/siderolabs/installer
+  # then becomes registry.example.com/siderolabs/installer:v1.14.7.
+  installerImage: factory.talos.dev/nocloud-installer
+
+  # The Image Factory schematic ID, from factory.talos.dev, which sets the
+  # system extensions. The default has only qemu-guest-agent, which Proxmox
+  # needs to see a VM's addresses.
+  schematic: ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515
+
+  # The disk Talos installs to, on every node. /dev/sda is the first SCSI
+  # disk, which is what Proxmox VMs get by default.
+  installDisk: /dev/sda
+
+  # The URL of the Talos cloud controller manager manifest. Empty is the
+  # newest release for the Talos minor version, found at startup, so it
+  # follows talos.version. Set it to pin a release:
+  #   ccmManifest: https://raw.githubusercontent.com/siderolabs/talos-cloud-controller-manager/v1.14.0/docs/deploy/cloud-controller-manager.yml
+  ccmManifest: ""
+
+kubernetes:
+  # How many Kubernetes minor versions the create form offers: the newest ones
+  # the Talos version supports, each at its newest patch. Forge looks them up
+  # in Talos' kubelet images (ghcr.io/siderolabs/kubelet) at startup and every
+  # hour, so new patches show up by themselves.
+  minors: 3
+
+  # The version the create form picks: a minor version at its newest patch,
+  # like v1.36, or an exact version. Empty is the newest offered.
+  default: ""
+
+  # Or a fixed list of versions, like v1.36.7, instead of looking them up.
+  # They must be versions the Talos version supports, and should be ones
+  # the Cilium in charts.cilium supports too, see Cilium's Kubernetes
+  # compatibility table.
+  versions: []
+
+# The size of the control plane nodes. 4 GB is what Talos recommends, less
+# runs out of memory while a new cluster comes up.
+controlPlane:
+  cores: 2
+  memoryMiB: 4096
+  diskGB: 10
+
+# The workers in the create form.
+workers:
+  # The size the form starts with.
+  default:
+    cores: 2
+    memoryMiB: 4096
+    diskGB: 10
+
+  # The most workers and the largest worker the form allows. The number of
+  # workers is also limited by the slot size: a /28 has room for 11 nodes,
+  # control plane included.
+  maxReplicas: 10
+  maxCores: 16
+  maxMemoryMiB: 65536
+  maxDiskGB: 500
+
+######################################################
+#                  Names and access                  #
+######################################################
+
+# The main domain: replace example.org with a domain of your own. Set both
+# domain and dns.zone to "" for no names: the Gateways then get no hostname
+# and no certificate.
+domain: example.org
+
+# The DNS zone the clusters' names are under: <anything>.<cluster>.<zone> is
+# the cluster's default Gateway. With a zone, new clusters also get the
+# service account issuer https://oidc.<cluster>.<zone>, for workload identity
+# federation.
+dns:
+  # Usually k8s.<domain>. Empty is k8s.<domain>.
+  zone: k8s.example.org
+
+  # Whether Forge answers DNS for the zone: point your DNS server's forwarding
+  # for the zone at the Service in dnsService below. Set it to false to make
+  # the records in your own DNS server instead: a wildcard *.<cluster>.<zone>
+  # per cluster, for the Gateway IP its page shows.
+  server: true
+
+  # The address the DNS server listens on, UDP and TCP, inside the pod. Your
+  # DNS server forwards to the Service in dnsService, not to this.
+  listen: ":8053"
+
+# Certificates for the default Gateways, from an ACME server with a DNS-01
+# challenge, through any DNS provider cert-manager supports. With dns01 set,
+# the Gateways serve HTTPS, and redirect HTTP to it.
+acme:
+  # The ACME server. Let's Encrypt's staging server is
+  # https://acme-staging-v02.api.letsencrypt.org/directory
+  server: https://acme-v02.api.letsencrypt.org/directory
+
+  # An email for the ACME account. Optional.
+  email: ""
+
+  # The DNS-01 solver, as cert-manager's Issuer takes it, see
+  # https://cert-manager.io/docs/configuration/acme/dns01/
+  # Without dns01, the Gateways serve HTTP only.
+  #
+  # Its secret references must use the Secret name acme-dns01: that is the
+  # Secret Forge puts in each cluster, with the keys of credentials below,
+  # lowercased with dashes: API_TOKEN is the key api-token there. You pick
+  # the key names, the solver's key fields just have to match them.
+  dns01: {}
+  # Cloudflare, with the credential API_TOKEN:
+  #   cloudflare:
+  #     apiTokenSecretRef:
+  #       name: acme-dns01
+  #       key: api-token
+  #
+  # Route53, with ACCESS_KEY_ID and SECRET_ACCESS_KEY:
+  #   route53:
+  #     region: eu-west-1
+  #     accessKeyIDSecretRef:
+  #       name: acme-dns01
+  #       key: access-key-id
+  #     secretAccessKeySecretRef:
+  #       name: acme-dns01
+  #       key: secret-access-key
+
+  # The secrets dns01 needs, like a Cloudflare API token. They are kept in a
+  # Kubernetes Secret, not in the ConfigMap with the rest. Use one of:
+  #
+  #   credentials, and the chart makes the Secret:
+  #     credentials:
+  #       API_TOKEN: <token>
+  #
+  #   existingSecret, the name of a Secret you made, with the same keys:
+  #     kubectl create secret generic acme-credentials --from-literal=API_TOKEN=<token>
+  #     existingSecret: acme-credentials
+  #
+  # In dns01 above, API_TOKEN is the key api-token.
+  credentials: {}
+  existingSecret: ""
+
+# The NetBird proxy operator, which publishes Services through the NetBird
+# reverse proxy, and OIDC discovery publicly. Without it, OIDC discovery is
+# only on your network.
+netbird:
+  # Installs the NetBird proxy operator in every cluster. Needs apiKey or
+  # existingSecret. Turning it off uninstalls it once no cluster publishes
+  # anything through it.
+  enabled: false
+
+  # A NetBird service user's token. It is kept in a Kubernetes Secret, not in
+  # the ConfigMap with the rest. Use one of:
+  #
+  #   apiKey, and the chart makes the Secret:
+  #     apiKey: <token>
+  #
+  #   existingSecret, the name of a Secret you made, with the key api-key:
+  #     kubectl create secret generic netbird --from-literal=api-key=<token>
+  #     existingSecret: netbird
+  apiKey: ""
+  existingSecret: ""
+
+  # The NetBird management URL, like https://netbird.example.org. Empty is
+  # NetBird Cloud.
+  managementURL: ""
+
+  # The NetBird proxy domain the services are published under. Empty is
+  # <domain>.
+  proxyDomain: ""
+
+  # Who may reach the public OIDC discovery endpoints on the NetBird proxy.
+  # Cloud providers fetch the keys from their own networks, often in another
+  # country than yours: allow what they fetch from.
+  oidcDiscovery: {}
+  #   # CrowdSec IP reputation: off, observe or enforce. Empty is off. Needs
+  #   # a proxy domain with CrowdSec.
+  #   crowdsec: enforce
+  #
+  #   # Rules that allow or block a country (an ISO code like DK), an IP
+  #   # address or a CIDR block. Once there is an allow rule for countries,
+  #   # or for addresses, only what the allow rules of that kind cover may
+  #   # connect. No rules allow everyone.
+  #   rules:
+  #     - action: allow
+  #       country: DK
+  #     - action: block
+  #       cidr: 198.51.100.0/24
+
+######################################################
+#                      Add-ons                       #
+######################################################
+
+# The add-ons' Helm charts. Forge manages them: each Forge release ships
+# with the versions it was made with, and every cluster follows them, so a
+# Forge upgrade upgrades the add-ons. Uncomment to pin or override one, and
+# only that: a version alone works, the rest keeps Forge's. These are the
+# versions this release ships with:
+#
+# charts:
+#   cilium:
+#     repo: https://kerwood.github.io/helm-charts
+#     name: capi-cilium
+#     version: 1.1.1
+#
+#   certManager:
+#     repo: https://charts.jetstack.io
+#     name: cert-manager
+#     version: v1.21.3
+#
+#   # The default Gateway, in every cluster.
+#   gateway:
+#     repo: https://kerwood.github.io/helm-charts
+#     name: capi-gateway
+#     version: 1.1.0
+#
+#   # OIDC discovery, turned on per cluster in the create form or on the
+#   # cluster's page. It publishes the service account issuer
+#   # https://oidc.<cluster>.<zone> on the default Gateway, and, when
+#   # netbird.proxyDomain covers the zone, publicly through NetBird.
+#   oidcDiscovery:
+#     repo: https://kerwood.github.io/helm-charts
+#     name: capi-oidc-discovery
+#     version: 1.1.0
+#
+#   # With netbird.enabled.
+#   netbirdProxyOperator:
+#     repo: https://kerwood.github.io/helm-charts
+#     name: netbird-proxy-operator
+#     version: 0.1.2
+
+######################################################
+#                     Deployment                     #
+######################################################
+
+image:
+  repository: ghcr.io/kerwood/forge
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The web console. It has no login: keep it off the internet, or put an
+# authenticating proxy in front of it.
+service:
+  type: ClusterIP
+  port: 80
+
+# Forge's DNS server, for dns.zone: point your DNS server's forwarding for the
+# zone at this Service. Only made when Forge answers DNS: with a zone, and
+# dns.server on.
+dnsService:
+  # NodePort, or LoadBalancer for an address of its own.
+  type: NodePort
+  port: 53
+  # For type NodePort. Empty picks a free one.
+  nodePort: 30053
+  # For type LoadBalancer, e.g. to keep the address your DNS server forwards to.
+  loadBalancerIP: ""
+  annotations: {}
+
+# An Ingress for the console. A proxy in front of Forge must not buffer
+# responses, or the live updates stall.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: forge.example.org
+  # TLS with this Secret, e.g. one cert-manager makes from an annotation.
+  tlsSecret: ""
+
+# A Gateway API HTTPRoute for the console, instead of an Ingress.
+httpRoute:
+  enabled: false
+  annotations: {}
+  hostnames: [forge.example.org]
+  parentRefs: []
+  #   - name: gateway
+  #     namespace: gateway
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

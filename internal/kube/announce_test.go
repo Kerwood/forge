@@ -39,21 +39,18 @@ func ciliumValues(t *testing.T, cfg config.Config, annotations map[string]any) m
 }
 
 func TestCiliumValuesAnnounce(t *testing.T) {
-	cfg := testConfig(t)
-	pool := map[string]any{"forge/lb-start": "10.0.97.2", "forge/lb-stop": "10.0.97.254", "forge/gateway-ip": "10.0.97.1"}
-	with := func(extra map[string]any) map[string]any {
-		out := map[string]any{}
-		for k, v := range pool {
-			out[k] = v
-		}
+	pool := func(extra map[string]any) map[string]any {
+		out := map[string]any{"forge/lb-start": "10.0.97.2", "forge/lb-stop": "10.0.97.254", "forge/gateway-ip": "10.0.97.1"}
 		for k, v := range extra {
 			out[k] = v
 		}
 		return out
 	}
 
-	// Before L2, and BGP: BGP, and no cilium values that would replace the chart's.
-	for _, a := range []map[string]any{with(nil), with(map[string]any{AnnounceAnnotation: "bgp"})} {
+	// BGP, and no cilium values that would replace the chart's. A cluster's
+	// own forge/announce doesn't matter: the site's setting does.
+	cfg := testConfig(t)
+	for _, a := range []map[string]any{pool(nil), pool(map[string]any{AnnounceAnnotation: "l2"})} {
 		v := ciliumValues(t, cfg, a)
 		// JSON numbers, from YAML.
 		if asn, _, _ := unstructured.NestedFieldNoCopy(v, "bgp", "localASN"); asn != float64(64513) {
@@ -64,7 +61,8 @@ func TestCiliumValuesAnnounce(t *testing.T) {
 		}
 	}
 
-	l2 := ciliumValues(t, cfg, with(map[string]any{AnnounceAnnotation: "l2"}))
+	cfg.LoadBalancers.Announce = config.AnnounceL2
+	l2 := ciliumValues(t, cfg, pool(nil))
 	if l2["announce"] != "l2" || l2["bgp"] != nil {
 		t.Errorf("l2: want announce l2 and no BGP, got %v", l2)
 	}
@@ -79,10 +77,36 @@ func TestCiliumValuesAnnounce(t *testing.T) {
 	}
 
 	// Both in one cilium map, YAML allows the key once.
-	both := ciliumValues(t, cfg, with(map[string]any{AnnounceAnnotation: "l2", "forge/hubble": "true"}))
+	both := ciliumValues(t, cfg, pool(map[string]any{"forge/hubble": "true"}))
 	c, _ := both["cilium"].(map[string]any)
 	if c["l2announcements"] == nil || c["hubble"] == nil {
 		t.Errorf("l2 and Hubble: want both, got %v", c)
+	}
+}
+
+// Forge won't start when clusters were created with the other announce.
+// Clusters from before L2 have no forge/announce, and use BGP.
+func TestAnnounceMismatch(t *testing.T) {
+	cluster := func(name, announce string) unstructured.Unstructured {
+		c := unstructured.Unstructured{}
+		c.SetName(name)
+		if announce != "" {
+			c.SetAnnotations(map[string]string{AnnounceAnnotation: announce})
+		}
+		return c
+	}
+	clusters := []unstructured.Unstructured{cluster("alan", "bgp"), cluster("banana", ""), cluster("termite", "l2")}
+
+	err := announceMismatch(config.AnnounceBGP, clusters)
+	if err == nil || !strings.Contains(err.Error(), "created with l2: termite.") {
+		t.Errorf("bgp: want termite named, got %v", err)
+	}
+	err = announceMismatch(config.AnnounceL2, clusters)
+	if err == nil || !strings.Contains(err.Error(), "created with bgp: alan, banana.") || !strings.Contains(err.Error(), "set announce back to bgp") {
+		t.Errorf("l2: want alan and banana named, got %v", err)
+	}
+	if err := announceMismatch(config.AnnounceBGP, clusters[:2]); err != nil {
+		t.Errorf("all BGP: want no error, got %v", err)
 	}
 }
 

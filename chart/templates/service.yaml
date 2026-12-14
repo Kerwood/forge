@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "forge.fullname" . }}
+  labels:
+    {{- include "forge.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "forge.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+{{- if include "forge.dnsServer" . }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "forge.fullname" . }}-dns
+  labels:
+    {{- include "forge.labels" . | nindent 4 }}
+  {{- with .Values.dnsService.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.dnsService.type }}
+  {{- if and (eq .Values.dnsService.type "LoadBalancer") .Values.dnsService.loadBalancerIP }}
+  loadBalancerIP: {{ .Values.dnsService.loadBalancerIP }}
+  {{- end }}
+  selector:
+    {{- include "forge.selectorLabels" . | nindent 4 }}
+  ports:
+    {{- range list "udp" "tcp" }}
+    - name: dns-{{ . }}
+      port: {{ $.Values.dnsService.port }}
+      targetPort: dns-{{ . }}
+      protocol: {{ upper . }}
+      {{- if and (eq $.Values.dnsService.type "NodePort") $.Values.dnsService.nodePort }}
+      nodePort: {{ $.Values.dnsService.nodePort }}
+      {{- end }}
+    {{- end }}
+{{- end }}
