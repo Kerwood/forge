@@ -1,15 +1,12 @@
 name: Release
 
-# Releases the appVersion in chart/Chart.yaml, when it changes on main: pushes
-# ghcr.io/kerwood/forge:<version>, the image the chart pulls, and creates the
-# GitHub release v<version> on the commit. A version that is released already
-# is skipped. Run it by hand from the Actions tab too.
+# Releases a version tag, like v1.2.3: tests, pushes
+# ghcr.io/kerwood/forge:1.2.3, and creates the GitHub release for the tag.
+# Then set appVersion in chart/Chart.yaml to 1.2.3 and push it to main, which
+# releases a chart that pulls the new image.
 on:
   push:
-    branches: [main]
-    paths:
-      - chart/Chart.yaml
-  workflow_dispatch:
+    tags: ['v*.*.*']
 
 permissions:
   contents: write
@@ -31,7 +28,7 @@ jobs:
           version: ${{ env.DAGGER_VERSION }}
 
   release:
-    name: Release
+    name: Build image and release
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -40,6 +37,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          call: release --commit ${{ github.sha }} --gh-user ${{ github.actor }} --gh-auth-token env://GH_TOKEN
+          call: release --tag ${{ github.ref_name }} --gh-user ${{ github.actor }} --gh-auth-token env://GH_TOKEN
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
           version: ${{ env.DAGGER_VERSION }}
