@@ -1,0 +1,15 @@
+{
+  "name": "forge",
+  "engineVersion": "v0.21.12",
+  "sdk": {
+    "source": "go"
+  },
+  "dependencies": [
+    {
+      "name": "go",
+      "source": "github.com/kerwood/dagger-modules/go@go/v0.1.0",
+      "pin": "7dffa99cdcb8cb59a378393b0d22295e42ca3588"
+    }
+  ],
+  "source": ".dagger"
+}
