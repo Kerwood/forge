@@ -220,9 +220,10 @@ func (m *Forge) Publish(
 	return refs, nil
 }
 
-// Releases the version of tag, like v1.2.3: pushes the image as 1.2.3, then
-// creates the GitHub release for the tag, unless it is released already.
-// The image is pushed first, so a failed push leaves no release behind.
+// Releases the version of tag, like v1.2.3: pushes the image as 1.2.3 and
+// latest, then creates the GitHub release for the tag, unless it is released
+// already. The image is pushed first, so a failed push leaves no release
+// behind.
 // Set appVersion in chart/Chart.yaml to the version afterwards, to release a
 // chart that pulls it. Returns what was done.
 func (m *Forge) Release(
@@ -246,16 +247,20 @@ func (m *Forge) Release(
 		return "", err
 	}
 
-	ref, err := m.Image(source).
+	image := m.Image(source).
 		WithLabel("org.opencontainers.image.version", version).
-		WithRegistryAuth("ghcr.io", ghUser, ghAuthToken).
-		Publish(ctx, imageRepo+":"+version)
-	if err != nil {
-		return "", err
+		WithRegistryAuth("ghcr.io", ghUser, ghAuthToken)
+	var refs []string
+	for _, t := range []string{version, "latest"} {
+		ref, err := image.Publish(ctx, imageRepo+":"+t)
+		if err != nil {
+			return "", err
+		}
+		refs = append(refs, ref)
 	}
 	url, err := github.CreateRelease(ctx, "Forge", tag)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Released %s\n%s", url, ref), nil
+	return fmt.Sprintf("Released %s\n%s", url, strings.Join(refs, "\n")), nil
 }

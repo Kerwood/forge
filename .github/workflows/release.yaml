@@ -1,8 +1,8 @@
 name: Release
 
 # Releases a version tag, like v1.2.3: tests, pushes
-# ghcr.io/kerwood/forge:1.2.3, and creates the GitHub release for the tag.
-# Then set appVersion in chart/Chart.yaml to 1.2.3 and push it to main, which
+# ghcr.io/kerwood/forge:1.2.3 and :latest, and creates the GitHub release for
+# the tag. Then set appVersion in chart/Chart.yaml to 1.2.3 and push it to main, which
 # releases a chart that pulls the new image.
 on:
   push:
