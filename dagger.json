@@ -6,6 +6,11 @@
   },
   "dependencies": [
     {
+      "name": "github",
+      "source": "github.com/kerwood/dagger-modules/github@github/v0.1.0",
+      "pin": "5a6a1ad76dd04abb0fbb0812259b22b68121f798"
+    },
+    {
       "name": "go",
       "source": "github.com/kerwood/dagger-modules/go@go/v0.1.0",
       "pin": "7dffa99cdcb8cb59a378393b0d22295e42ca3588"

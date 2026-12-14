@@ -1,0 +1,45 @@
+name: Release
+
+# Releases the appVersion in chart/Chart.yaml, when it changes on main: pushes
+# ghcr.io/kerwood/forge:<version>, the image the chart pulls, and creates the
+# GitHub release v<version> on the commit. A version that is released already
+# is skipped. Run it by hand from the Actions tab too.
+on:
+  push:
+    branches: [main]
+    paths:
+      - chart/Chart.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  DAGGER_VERSION: "0.21.12"
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dagger/dagger-for-github@v8.4.1
+        with:
+          call: test
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+          version: ${{ env.DAGGER_VERSION }}
+
+  release:
+    name: Release
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dagger/dagger-for-github@v8.4.1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          call: release --commit ${{ github.sha }} --gh-user ${{ github.actor }} --gh-auth-token env://GH_TOKEN
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+          version: ${{ env.DAGGER_VERSION }}

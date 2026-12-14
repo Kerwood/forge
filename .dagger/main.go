@@ -11,6 +11,7 @@ import (
 	"dagger/forge/internal/dagger"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -20,6 +21,9 @@ const (
 	// runAsNonRoot.
 	runtimeUID = "65532"
 )
+
+// The version Forge is released as, the chart's appVersion.
+var appVersionRe = regexp.MustCompile(`(?m)^appVersion:\s*(.+)$`)
 
 // The Tailwind version in the Justfile, which just css builds with.
 var tailwindVersionRe = regexp.MustCompile(`(?m)^tailwind_version := "(v[0-9.]+)"`)
@@ -214,4 +218,66 @@ func (m *Forge) Publish(
 		refs = append(refs, ref)
 	}
 	return refs, nil
+}
+
+// Returns the version to release: the appVersion in chart/Chart.yaml, which
+// the chart pulls the image as.
+func (m *Forge) Version(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=["*", "!chart/Chart.yaml"]
+	source *dagger.Directory,
+) (string, error) {
+	chart, err := source.File("chart/Chart.yaml").Contents(ctx)
+	if err != nil {
+		return "", err
+	}
+	match := appVersionRe.FindStringSubmatch(chart)
+	if match == nil {
+		return "", fmt.Errorf("no appVersion in chart/Chart.yaml")
+	}
+	return strings.Trim(strings.TrimSpace(match[1]), `"'`), nil
+}
+
+// Releases the chart's appVersion, unless it is released already: pushes
+// the image as <version>, then creates the GitHub release v<version> on
+// commit. The image is pushed first, so a failed push leaves no release
+// behind. Returns what was done.
+func (m *Forge) Release(
+	ctx context.Context,
+	// +defaultPath="/"
+	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml", "!chart/Chart.yaml"]
+	source *dagger.Directory,
+	// The commit that was built, which the release's tag is made on.
+	commit string,
+	// The GitHub user to push the image as.
+	ghUser string,
+	// A token that may write packages and contents.
+	ghAuthToken *dagger.Secret,
+) (string, error) {
+	version, err := m.Version(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	tag := "v" + version
+	github := dag.Github().WithToken(ghAuthToken).WithRepo("forge")
+	if err := github.ReleaseExists(ctx, tag); err != nil {
+		if strings.Contains(err.Error(), "already exists") {
+			return fmt.Sprintf("%s is already released: bump appVersion in chart/Chart.yaml to release a new version", tag), nil
+		}
+		return "", err
+	}
+
+	ref, err := m.Image(source).
+		WithLabel("org.opencontainers.image.version", version).
+		WithRegistryAuth("ghcr.io", ghUser, ghAuthToken).
+		Publish(ctx, imageRepo+":"+version)
+	if err != nil {
+		return "", err
+	}
+	url, err := github.CreateRelease(ctx, "Forge", tag, dagger.GithubCreateReleaseOpts{Target: commit})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Released %s\n%s", url, ref), nil
 }
