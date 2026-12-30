@@ -91,7 +91,7 @@ HTTPRoutes can use it, so a new cluster can publish a service without setting up
 
 Forge sets, for each cluster:
 
-- **Its address:** the first usable address of the cluster's LoadBalancer pool, like `10.100.1.1`. Forge's DNS
+- **Its address:** the first usable address of the cluster's LoadBalancer pool, like `10.200.1.1`. Forge's DNS
   server answers with it for the cluster's names.
 - **Its hostname,** `*.<cluster-name>.<zone>`, with a [DNS zone](values.md#dns).
 - **TLS,** with [`acme.dns01`](values.md#acmedns01). The Gateway gets a wildcard certificate for the

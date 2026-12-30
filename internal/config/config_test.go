@@ -209,8 +209,8 @@ func TestSiteDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Nodes.Network != "192.168.1.0/24" || cfg.LoadBalancers.Network != "10.100.0.0/20" || cfg.LoadBalancers.Announce != AnnounceBGP {
-		t.Errorf("the networks should be 192.168.1.0/24 and 10.100.0.0/20 with BGP, got %+v", cfg.LoadBalancers)
+	if cfg.Nodes.Network != "192.168.1.0/24" || cfg.LoadBalancers.Network != "10.200.0.0/20" || cfg.LoadBalancers.Announce != AnnounceBGP {
+		t.Errorf("the networks should be 192.168.1.0/24 and 10.200.0.0/20 with BGP, got %+v", cfg.LoadBalancers)
 	}
 	want := BGP{LocalASN: 64513, Peers: []Peer{{Name: "router", Address: "192.168.1.1", ASN: 64512}}, Timers: Default().LoadBalancers.BGP.Timers}
 	if !reflect.DeepEqual(cfg.LoadBalancers.BGP, want) {
@@ -333,6 +333,9 @@ func TestNetworkValidation(t *testing.T) {
 		"slot as big as net":   {"nodes.slotSize: 24", "no room for /24 slots"},
 		"bad vlan":             {"nodes.vlan: 5000", "nodes.vlan"},
 		"overlap":              {"loadBalancers.network: 192.168.0.0/16", "overlaps the node network"},
+		"LB in Service range":  {"loadBalancers.network: 10.100.0.0/20", "loadBalancers.network: 10.100.0.0/20 overlaps the clusters' Service range 10.96.0.0/12"},
+		"LB in pod range":      {"loadBalancers.network: 10.244.16.0/20", "loadBalancers.network: 10.244.16.0/20 overlaps the clusters' pod range 10.244.0.0/16"},
+		"nodes in Service rng": {"nodes.network: 10.96.5.0/24\nnodes.gateway: 10.96.5.1", "nodes.network: 10.96.5.0/24 overlaps the clusters' Service range"},
 		"pools too small":      {"loadBalancers.network: 10.0.96.0/26", "gives /30 pools, smaller than a /29. Use a /25 or larger"},
 		"bad announce":         {"loadBalancers.announce: arp", `loadBalancers.announce: "arp" must be bgp or l2`},
 	}

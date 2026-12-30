@@ -63,11 +63,11 @@ proxmox:
 # With these values:
 #
 #   slot   nodes               pool             holds
-#   0      192.168.1.0/28      10.100.0.0/24    the gateway and other hosts
-#   1      192.168.1.16/28     10.100.1.0/24    VIP .17, nodes .18-.30
-#   2      192.168.1.32/28     10.100.2.0/24    VIP .33, nodes .34-.46
+#   0      192.168.1.0/28      10.200.0.0/24    the gateway and other hosts
+#   1      192.168.1.16/28     10.200.1.0/24    VIP .17, nodes .18-.30
+#   2      192.168.1.32/28     10.200.2.0/24    VIP .33, nodes .34-.46
 #   ...
-#   15     192.168.1.240/28    10.100.15.0/24   VIP .241, nodes .242-.254
+#   15     192.168.1.240/28    10.200.15.0/24   VIP .241, nodes .242-.254
 #
 # Changing nodes.network or slotSize changes the number of slots, and so the
 # size of every pool: /27 slots on the same /24 are 8 slots, which cut the
@@ -106,9 +106,10 @@ nodes:
 loadBalancers:
   # The network they come from. It is cut into one pool per slot, as many as
   # nodes.network has slots of slotSize, see Slots above: with these
-  # 16 slots this /20 gives /24 pools, 10.100.1.0/24 for slot 1. Each pool
-  # must be a /29 or larger.
-  network: 10.100.0.0/20
+  # 16 slots this /20 gives /24 pools, 10.200.1.0/24 for slot 1. Each pool
+  # must be a /29 or larger. It can't overlap the clusters' Service range
+  # 10.96.0.0/12 or pod range 10.244.0.0/16.
+  network: 10.200.0.0/20
 
   # How every cluster makes them reachable. Pick it before creating
   # clusters: Forge won't start while clusters exist that were created with

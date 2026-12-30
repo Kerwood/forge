@@ -32,7 +32,7 @@ Service's IP and port. The IP comes from the cluster's LoadBalancer pool, like t
 flowchart LR
   user[Browser] --> proxy[NetBird reverse proxy]
   proxy -- NetBird --> peer[Routing peer]
-  peer --> svc["Service whoami<br/>10.100.1.2:80"]
+  peer --> svc["Service whoami<br/>10.200.1.2:80"]
   svc --> pods[whoami pods]
 ```
 
@@ -131,7 +131,7 @@ kubectl get proxyservices -n demo
 
 ```
 NAME     DOMAIN               TARGET          READY   REASON   AGE
-whoami   whoami.example.org   10.100.1.2:80   True    Synced   1m
+whoami   whoami.example.org   10.200.1.2:80   True    Synced   1m
 ```
 
 `TARGET` is the Service's LoadBalancer IP. When `READY` isn't `True`, `REASON` says why.
@@ -168,7 +168,7 @@ spec:
 
 - **An app that speaks HTTPS** sets `protocol: https`, and `skipTlsVerify: true` if its certificate
   isn't trusted.
-- **An app that redirects to its own address,** like `http://10.100.1.2/login`, sets
+- **An app that redirects to its own address,** like `http://10.200.1.2/login`, sets
   `rewriteRedirects: true`, so the redirects go to the public domain.
 - **Turning it off for a while,** set `enabled: false`. The service stays in NetBird, switched off.
 

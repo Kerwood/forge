@@ -156,7 +156,8 @@ for the addresses of every slot.
 Default: `192.168.1.0/24`
 
 The node subnet, like `192.168.30.0/24`. The management cluster must be able to reach it, to talk to
-the clusters' Kubernetes API.
+the clusters' Kubernetes API. It must not overlap the clusters' Service range `10.96.0.0/12` or their
+pod range `10.244.0.0/16`.
 
 ### `nodes.gateway`
 
@@ -206,7 +207,7 @@ Gateway, and how the rest of your network learns where those IPs are.
 
 ```yaml title="values.yaml: defaults"
 loadBalancers:
-  network: 10.100.0.0/20
+  network: 10.200.0.0/20
   announce: bgp
   bgp:
     localASN: 64513
@@ -221,17 +222,18 @@ loadBalancers:
 
 The LoadBalancer subnet is cut into as many pools as the [node subnet](#nodes) has slots, and each
 cluster gets the pool with its slot's number. With the defaults, 16 slots cut the `/20` into 16
-`/24` pools. Slot 1 gets `10.100.1.0/24`, slot 2 `10.100.2.0/24`, and so on.
+`/24` pools. Slot 1 gets `10.200.1.0/24`, slot 2 `10.200.2.0/24`, and so on.
 
-The first usable address of a pool is the cluster's default Gateway, like `10.100.1.1`. Other LoadBalancer
+The first usable address of a pool is the cluster's default Gateway, like `10.200.1.1`. Other LoadBalancer
 Services in the cluster get the rest of the pool.
 
 ### `loadBalancers.network`
 
-Default: `10.100.0.0/20`
+Default: `10.200.0.0/20`
 
 The LoadBalancer subnet. Each pool must be a `/29` or larger, so a small subnet needs fewer, bigger
-slots. It must not overlap the node subnet.
+slots. It must not overlap the node subnet, the clusters' Service range `10.96.0.0/12` or their pod
+range `10.244.0.0/16`.
 
 With BGP it can be any private range, since the router learns the routes to it. With L2 it must be
 part of the network the nodes share with your router, next to the node subnet.

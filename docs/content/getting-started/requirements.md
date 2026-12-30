@@ -48,7 +48,7 @@ cluster. Instead you give Forge two subnets once, and it gives each cluster its 
 - **The node subnet,** like `192.168.30.0/24`, is where the VMs get their addresses. It is the
   network the VMs are connected to, with your router as its gateway. Forge cuts it into small blocks,
   one per cluster, so a `/24` gives room for 15 clusters of up to 11 nodes each.
-- **The LoadBalancer subnet,** like `10.100.0.0/20`, is for the services you expose from the
+- **The LoadBalancer subnet,** like `10.200.0.0/20`, is for the services you expose from the
   clusters, like each cluster's default Gateway. Forge cuts it into one pool per cluster, so a `/20`
   gives each of the 15 clusters a `/24`.
 

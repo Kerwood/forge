@@ -36,7 +36,7 @@ IPs for a cluster. Each cluster gets a **slot**, a share of both networks that n
 
 - **The node network,** like `192.168.30.0/24`, is cut into blocks of a fixed size, `/28` by default.
   Each block holds a cluster's Kubernetes API VIP and its nodes.
-- **The LoadBalancer network,** like `10.100.0.0/20`, is cut into one pool for each `/28` block
+- **The LoadBalancer network,** like `10.200.0.0/20`, is cut into one pool for each `/28` block
   of the node network, so a `/20` gives 16 `/24` pools. A cluster gets the pool with the same number
   as its block, for its LoadBalancer IPs, and the pool's first usable address is its default Gateway.
 

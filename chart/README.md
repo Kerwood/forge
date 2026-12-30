@@ -16,7 +16,7 @@ typical home network. Only `proxmox.templateID`, the Talos template's VM ID, is 
 | `nodes.network` | `192.168.1.0/24`, in 15 slots of /28 |
 | `nodes.gateway` | `192.168.1.1` |
 | `nodes.dnsServers` | `1.1.1.1`, `8.8.8.8` |
-| `loadBalancers.network` | `10.100.0.0/20`, a /24 pool per slot |
+| `loadBalancers.network` | `10.200.0.0/20`, a /24 pool per slot |
 | `loadBalancers.announce` | `bgp`, for every cluster: pick it before creating clusters |
 | `loadBalancers.bgp` | local ASN 64513, the gateway as the peer in ASN 64512 |
 | `talos.installerImage`, `schematic` | `factory.talos.dev/nocloud-installer`, with only qemu-guest-agent |

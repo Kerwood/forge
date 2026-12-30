@@ -592,7 +592,7 @@ func Default() Config {
 			SlotSize:   28,
 		},
 		LoadBalancers: LoadBalancers{
-			Network:  "10.100.0.0/20",
+			Network:  "10.200.0.0/20",
 			Announce: AnnounceBGP,
 			BGP: BGP{
 				LocalASN: DefaultLocalASN,
@@ -853,6 +853,17 @@ func (c Config) validateMachines() []error {
 	return errs
 }
 
+// clusterRanges are the networks inside every cluster, Talos' defaults, which
+// Forge doesn't change. An address in both one of them and Forge's networks
+// could belong to two things at once in a cluster.
+var clusterRanges = []struct {
+	name   string
+	prefix netip.Prefix
+}{
+	{"Service range", netip.MustParsePrefix("10.96.0.0/12")},
+	{"pod range", netip.MustParsePrefix("10.244.0.0/16")},
+}
+
 // validateNetworks checks the node network, its slots and the LoadBalancer
 // network.
 func (c Config) validateNetworks() []error {
@@ -910,6 +921,14 @@ func (c Config) validateNetworks() []error {
 	case c.Slots() > 0 && c.PoolBits() > minPoolBits:
 		add("loadBalancers.network: %s split into %d slots, slot 0 included, gives /%d pools, smaller than a /%d. Use a /%d or larger, or bigger slots.",
 			lb, c.Slots(), c.PoolBits(), minPoolBits, minPoolBits-bitsFor(c.Slots()))
+	}
+	for _, r := range clusterRanges {
+		if err == nil && nodes.Overlaps(r.prefix) {
+			add("nodes.network: %s overlaps the clusters' %s %s", nodes, r.name, r.prefix)
+		}
+		if lbErr == nil && lb.Overlaps(r.prefix) {
+			add("loadBalancers.network: %s overlaps the clusters' %s %s", lb, r.name, r.prefix)
+		}
 	}
 	if a := c.LoadBalancers.Announce; a != AnnounceBGP && a != AnnounceL2 {
 		add("loadBalancers.announce: %q must be bgp or l2", a)

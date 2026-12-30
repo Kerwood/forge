@@ -19,21 +19,21 @@ Forge plans every cluster's addresses itself, from two networks in its settings.
 
 Slot 0, at the start of both networks, is never used for a cluster, since it is where your router and other
 hosts live. So 16 slots are 15 clusters. With the node network `192.168.30.0/24`, the
-LoadBalancer network `10.100.0.0/20` and the default `/28` slots:
+LoadBalancer network `10.200.0.0/20` and the default `/28` slots:
 
 | Slot | Node block | API VIP | Nodes | LoadBalancer pool |
 | --- | --- | --- | --- | --- |
-| 0 | `192.168.30.0/28` | | your router and other hosts | `10.100.0.0/24` |
-| 1 | `192.168.30.16/28` | `.17` | `.18` to `.30` | `10.100.1.0/24` |
-| 2 | `192.168.30.32/28` | `.33` | `.34` to `.46` | `10.100.2.0/24` |
+| 0 | `192.168.30.0/28` | | your router and other hosts | `10.200.0.0/24` |
+| 1 | `192.168.30.16/28` | `.17` | `.18` to `.30` | `10.200.1.0/24` |
+| 2 | `192.168.30.32/28` | `.33` | `.34` to `.46` | `10.200.2.0/24` |
 | ... | | | | |
-| 15 | `192.168.30.240/28` | `.241` | `.242` to `.254` | `10.100.15.0/24` |
+| 15 | `192.168.30.240/28` | `.241` | `.242` to `.254` | `10.200.15.0/24` |
 
 In a block, the first usable address is the API VIP, and the nodes get the rest. Two node addresses are kept
 free for rolling updates, so a `/28` holds a cluster of up to 11 nodes, control plane included, and a
 `/27` up to 27.
 
-The first usable address of a pool is the cluster's default Gateway, like `10.100.1.1`. Other LoadBalancer
+The first usable address of a pool is the cluster's default Gateway, like `10.200.1.1`. Other LoadBalancer
 Services in the cluster get the rest of the pool.
 
 !!! note "Keep DHCP out of the slots"
@@ -71,7 +71,7 @@ The LoadBalancer IPs must be reachable from your network. `loadBalancers.announc
 every cluster, and that decides where the LoadBalancer subnet can be.
 
 - **BGP.** The workers announce the IPs to your router, so the LoadBalancer subnet can be any range
-  of its own, like `10.100.0.0/20`. See [Set up BGP on a MikroTik](mikrotik-bgp.md).
+  of its own, like `10.200.0.0/20`. See [Set up BGP on a MikroTik](mikrotik-bgp.md).
 - **L2.** A node answers ARP for each IP, so the LoadBalancer subnet must be on the same network as
   the nodes and the router, like `192.168.31.0/24` next to `192.168.30.0/24` behind a `/23` on the
   router. See [Set up L2 announcements](l2-announcements.md).

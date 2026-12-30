@@ -110,7 +110,7 @@ Gateway** card on the cluster's page shows the IP, and the Settings page reminds
 
 | Name | Type | Value |
 | --- | --- | --- |
-| `*.bender.k8s.example.org` | A | `10.100.1.1` |
+| `*.bender.k8s.example.org` | A | `10.200.1.1` |
 
 The Gateway IP is fixed for the cluster's life, so the record is made once, after the cluster is
 created. Delete it with the cluster. The slot goes to the next cluster, with a new name, so an old

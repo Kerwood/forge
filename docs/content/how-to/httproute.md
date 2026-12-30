@@ -183,7 +183,7 @@ Then call it.
 === "Without a DNS zone"
 
     ```sh
-    curl http://10.100.1.1/whoami
+    curl http://10.200.1.1/whoami
     ```
 
 whoami answers with its own hostname, which changes between the two pods.

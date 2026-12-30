@@ -46,7 +46,7 @@ nodes:
     - 192.168.1.53
 
 loadBalancers:
-  network: 10.100.0.0/20
+  network: 10.200.0.0/20
   announce: bgp
 
 domain: example.org

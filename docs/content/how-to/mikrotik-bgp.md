@@ -23,8 +23,8 @@ flowchart LR
   client[Client<br>192.168.1.0/24] --> router[MikroTik<br>AS 64512]
   router -- ECMP --> w1[Worker]
   router -- ECMP --> w2[Worker]
-  w1 -. "10.100.1.1/32" .-> router
-  w2 -. "10.100.1.1/32" .-> router
+  w1 -. "10.200.1.1/32" .-> router
+  w2 -. "10.200.1.1/32" .-> router
 ```
 
 Only the workers speak BGP. The control plane nodes never announce anything, so they never get
@@ -38,7 +38,7 @@ The examples use three networks, and the router connects them.
 | --- | --- | --- |
 | Clients | `192.168.1.0/24` | Your existing network, with laptops and phones |
 | Nodes | VLAN 30, `192.168.30.0/24` | Forge's [`nodes.network`](../getting-started/values.md#nodes), router at `192.168.30.1` |
-| LoadBalancer IPs | `10.100.0.0/20` | Forge's [`loadBalancers.network`](../getting-started/values.md#loadbalancers), only exists as routes |
+| LoadBalancer IPs | `10.200.0.0/20` | Forge's [`loadBalancers.network`](../getting-started/values.md#loadbalancers), only exists as routes |
 
 The router uses ASN `64512`, and the nodes `64513`, see
 [`loadBalancers.bgp`](../getting-started/values.md#bgp).
@@ -93,7 +93,7 @@ it.
 
 ```
 /routing filter rule
-add chain=talos-in rule="if (dst in 10.100.0.0/20 && dst-len == 32) { accept }"
+add chain=talos-in rule="if (dst in 10.200.0.0/20 && dst-len == 32) { accept }"
 add chain=talos-in rule="reject"
 add chain=talos-out rule="reject"
 ```
@@ -162,10 +162,10 @@ before the FastTrack rule fix it.
 ```
 /ip firewall filter
 add chain=forward action=accept connection-state=established,related \
-    dst-address=10.100.0.0/20 place-before=[find action=fasttrack-connection] \
+    dst-address=10.200.0.0/20 place-before=[find action=fasttrack-connection] \
     comment="no fasttrack for Forge's LoadBalancer IPs"
 add chain=forward action=accept connection-state=established,related \
-    src-address=10.100.0.0/20 place-before=[find action=fasttrack-connection] \
+    src-address=10.200.0.0/20 place-before=[find action=fasttrack-connection] \
     comment="no fasttrack for Forge's LoadBalancer IPs"
 ```
 
@@ -184,7 +184,7 @@ nodes:
   vlan: 30
 
 loadBalancers:
-  network: 10.100.0.0/20  # (2)!
+  network: 10.200.0.0/20  # (2)!
   announce: bgp
   bgp:
     localASN: 64513
@@ -212,20 +212,20 @@ Create a cluster with Forge. Once its workers are up, each of them has a session
 /routing bgp session print
 ```
 
-Every cluster's default Gateway has the first usable address of its pool, like `10.100.1.1` for slot 1, so
+Every cluster's default Gateway has the first usable address of its pool, like `10.200.1.1` for slot 1, so
 its route shows up as soon as the Gateway is ready. There is one route per worker, all marked with
 `+` for ECMP.
 
 ```
-/ip route print where dst-address in 10.100.0.0/20
+/ip route print where dst-address in 10.200.0.0/20
 ```
 
 ```
 Flags: D - DYNAMIC; A - ACTIVE; b - BGP; + - ECMP
 Columns: DST-ADDRESS, GATEWAY, DISTANCE
      DST-ADDRESS    GATEWAY       DISTANCE
-DAb+ 10.100.1.1/32  192.168.30.19        20
-DAb+ 10.100.1.1/32  192.168.30.20        20
+DAb+ 10.200.1.1/32  192.168.30.19        20
+DAb+ 10.200.1.1/32  192.168.30.20        20
 ```
 
 `/routing route print` shows every route the router has heard, also the ones a filter rejected,
