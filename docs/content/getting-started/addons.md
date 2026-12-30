@@ -1,4 +1,8 @@
-# Addons
+---
+description: "The add-ons Forge installs in every cluster, like Cilium, cert-manager and the default Gateway."
+---
+
+# Add-ons
 
 Forge installs a few add-ons in the clusters, as Helm charts. They make a cluster usable as soon as it
 is up, with a network, LoadBalancer IPs, a Gateway with a certificate, and optionally OIDC discovery
@@ -45,7 +49,7 @@ replacement, LoadBalancer IP management, Gateway API, and BGP or L2 announcement
 
 Forge sets, for each cluster:
 
-- **Two LoadBalancer IP pools** from the cluster's pool. The first address alone is kept for the
+- **Two LoadBalancer IP pools** from the cluster's pool. The first usable address is kept for the
   default Gateway, and the rest is for every other LoadBalancer Service.
 - **How the IPs are announced,** from [`loadBalancers.announce`](values.md#loadbalancersannounce).
   With BGP, the ASN, peers and timers from [`loadBalancers.bgp`](values.md#bgp). With L2, the
@@ -87,7 +91,7 @@ HTTPRoutes can use it, so a new cluster can publish a service without setting up
 
 Forge sets, for each cluster:
 
-- **Its address:** the first address of the cluster's LoadBalancer pool, like `10.100.1.1`. Forge's DNS
+- **Its address:** the first usable address of the cluster's LoadBalancer pool, like `10.100.1.1`. Forge's DNS
   server answers with it for the cluster's names.
 - **Its hostname,** `*.<cluster-name>.<zone>`, with a [DNS zone](values.md#dns).
 - **TLS,** with [`acme.dns01`](values.md#acmedns01). The Gateway gets a wildcard certificate for the

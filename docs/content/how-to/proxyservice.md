@@ -1,3 +1,7 @@
+---
+description: "Publish an app through NetBird's reverse proxy with a ProxyService."
+---
+
 # Use the NetBird ProxyService
 
 A `ProxyService` publishes an app through [NetBird](https://netbird.io)'s reverse proxy, on a domain

@@ -1,7 +1,12 @@
+---
+description: "Every value in Forge's Helm chart, with its default and what it does."
+---
+
 # Helm values
 
 Everything about Forge is set in the Helm chart's values, one `values.yaml`. This page goes through
-it, one top-level block at a time. Get the chart's own values file, with a comment for every value:
+it, one top-level block at a time. Get the chart's own values file, with a comment for every value,
+once you have [added the chart repository](installation.md#1-add-the-chart-repository):
 
 ```sh
 helm show values kerwood/forge > values.yaml
@@ -27,7 +32,6 @@ The namespace in the management cluster that holds every cluster Forge creates.
 ```yaml title="values.yaml: default"
 namespace: clusters
 ```
-
 
 Default: `clusters`
 
@@ -134,21 +138,13 @@ nodes:
 
 ### How the node subnet is cut
 
-With a `/24`, like `192.168.30.0/24`, and the default `/28` slots, the subnet is cut into 16 blocks of
-`/28`, 16 addresses each. Block 0 is kept for
-your router and other hosts, so 15 clusters fit. In each cluster's block, the first address is the
-Kubernetes API's VIP, and the nodes get the rest:
-
-| Slot | Block | API VIP | Nodes |
-| --- | --- | --- | --- |
-| 0 | `192.168.30.0/28` | | your router and other hosts |
-| 1 | `192.168.30.16/28` | `.17` | `.18` to `.30` |
-| 2 | `192.168.30.32/28` | `.33` | `.34` to `.46` |
-| ... | | | |
-| 15 | `192.168.30.240/28` | `.241` | `.242` to `.254` |
+With a `/24` and the default `/28` slots, the subnet is cut into 16 blocks of 16 addresses each. Block
+0 is kept for your router and other hosts, so 15 clusters fit. In each cluster's block, the first
+usable address is the Kubernetes API's VIP, and the nodes get the rest.
 
 The number of blocks also sets how the [LoadBalancer subnet](#loadbalancers) is cut, since
-slot *n* gets the *n*th pool of it. See [Plan the networks and slots](../how-to/networking.md).
+slot *n* gets the *n*th pool of it. See [Plan the networks and slots](../how-to/networking.md#slots)
+for the addresses of every slot.
 
 !!! note "Keep DHCP out of the slots"
 
@@ -196,16 +192,9 @@ Proxmox VMs get `eth0`, so it rarely needs changing.
 Default: `28`
 
 The size of each slot's block, as a prefix length, from 22 to 29. It trades the number of clusters
-for their size:
-
-| Node subnet | Slot size | Clusters | Nodes per cluster |
-| --- | --- | --- | --- |
-| `/24` | `/28` | 15 | 11 |
-| `/24` | `/27` | 7 | 27 |
-| `/23` | `/28` | 31 | 11 |
-
-A `/28` has 13 node addresses, of which 2 are kept free for rolling updates, so clusters of up to 11
-nodes, control plane included.
+for their size. A `/24` in `/28` slots gives 15 clusters of up to 11 nodes, control plane included,
+and in `/27` slots 7 clusters of up to 27. See
+[Bigger or more slots](../how-to/networking.md#bigger-or-more-slots) for more sizes.
 
 Existing clusters keep their addresses when it changes. A new cluster skips any slot that overlaps an
 existing cluster, until that cluster is deleted.
@@ -234,7 +223,7 @@ The LoadBalancer subnet is cut into as many pools as the [node subnet](#nodes) h
 cluster gets the pool with its slot's number. With the defaults, 16 slots cut the `/20` into 16
 `/24` pools. Slot 1 gets `10.100.1.0/24`, slot 2 `10.100.2.0/24`, and so on.
 
-The first address of a pool is the cluster's default Gateway, like `10.100.1.1`. Other LoadBalancer
+The first usable address of a pool is the cluster's default Gateway, like `10.100.1.1`. Other LoadBalancer
 Services in the cluster get the rest of the pool.
 
 ### `loadBalancers.network`
@@ -430,8 +419,8 @@ kubernetes:
     - v1.35.11
 ```
 
-They must be versions the Talos version supports, and should be ones the Cilium in
-[Cilium](addons.md#cilium) supports too, see Cilium's Kubernetes compatibility table.
+They must be versions the Talos version supports, and should be ones the [Cilium add-on](addons.md#cilium)
+supports too.
 
 ## `controlPlane`
 
@@ -510,7 +499,6 @@ so it is often the only name setting you need.
 ```yaml title="values.yaml: default"
 domain: example.org
 ```
-
 
 Default: none, the chart's values have the example `example.org`
 
@@ -643,21 +631,9 @@ Default: none, HTTP only
 The DNS-01 solver, written as cert-manager's Issuer takes it, for any DNS provider
 [cert-manager supports](https://cert-manager.io/docs/configuration/acme/dns01/).
 
-!!! info "Why the secret shows up twice"
-
-    The examples below name the secret twice, in `dns01` and in `credentials`, but it isn't
-    repeated. Each part has its own job.
-
-    - **`credentials`, or `existingSecret`, holds the secret itself,** like the Cloudflare token. It
-      stays in the management cluster, and Forge copies it into every cluster as the Secret
-      `acme-dns01`, with each credential as a key, lowercased with dashes, so `API_TOKEN`
-      becomes `api-token`.
-    - **`dns01` only says where to find it.** It is the solver cert-manager runs in each cluster,
-      and it doesn't hold the token, only a reference to the Secret `acme-dns01` and its key
-      `api-token`.
-
-    So the reference in `dns01` must use the Secret name `acme-dns01`, and a key name that matches
-    one of the credentials.
+The solver doesn't hold the secret, only a reference to it. Forge copies the credentials into every
+cluster as the Secret `acme-dns01`, so the reference must use that name, and a key from
+[`acme.credentials`](#acmecredentials).
 
 === "Cloudflare"
 
@@ -741,7 +717,8 @@ The DNS-01 solver, written as cert-manager's Issuer takes it, for any DNS provid
 
 The [NetBird](https://netbird.io) proxy operator, installed in every cluster. It publishes Services
 through NetBird's reverse proxy, with NetBird's login in front and no ports opened, and makes OIDC
-discovery public. See [Set up workload identity federation](../how-to/workload-identity.md).
+discovery public. See [Use the NetBird ProxyService](../how-to/proxyservice.md) and
+[Set up workload identity federation](../how-to/workload-identity.md).
 
 ```yaml title="values.yaml: defaults"
 netbird:
@@ -837,7 +814,7 @@ netbird:
 ## `charts`
 
 The Helm charts of the add-ons Forge installs in the clusters. See
-[Addons](addons.md) for what each one does.
+[Add-ons](addons.md) for what each one does.
 
 Forge manages the add-ons. Each Forge release ships with the versions it was made with, and every
 cluster follows them, so upgrading Forge upgrades the add-ons. That's why the block is commented out

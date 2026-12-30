@@ -1,9 +1,13 @@
+---
+description: "How Forge cuts the node and LoadBalancer networks into slots, and how to size them."
+---
+
 # Plan the networks and slots
 
 Forge plans every cluster's addresses itself, from two networks in its settings. Each cluster gets a
 **slot**, a share of both networks that nothing else uses.
 
-![The IP layout on the Settings page](../assets/screenshots/ip-layout.png){ .forge-shot }
+![The IP layout on the Settings page](../assets/screenshots/ip-layout.webp){ .forge-shot width=2560 height=679 loading=lazy }
 
 ## Slots
 
@@ -14,7 +18,8 @@ Forge plans every cluster's addresses itself, from two networks in its settings.
     slot *n* gets the *n*th. A `/20` in 16 pools is 16 `/24` pools, since 16 = 2^4 and 20 + 4 = 24.
 
 Slot 0, at the start of both networks, is never used for a cluster, since it is where your router and other
-hosts live. So 16 slots are 15 clusters. With the chart's values:
+hosts live. So 16 slots are 15 clusters. With the node network `192.168.30.0/24`, the
+LoadBalancer network `10.100.0.0/20` and the default `/28` slots:
 
 | Slot | Node block | API VIP | Nodes | LoadBalancer pool |
 | --- | --- | --- | --- | --- |
@@ -24,11 +29,11 @@ hosts live. So 16 slots are 15 clusters. With the chart's values:
 | ... | | | | |
 | 15 | `192.168.30.240/28` | `.241` | `.242` to `.254` | `10.100.15.0/24` |
 
-In a block, the first address is the API VIP, and the nodes get the rest. Two node addresses are kept
+In a block, the first usable address is the API VIP, and the nodes get the rest. Two node addresses are kept
 free for rolling updates, so a `/28` holds a cluster of up to 11 nodes, control plane included, and a
 `/27` up to 27.
 
-The first address of a pool is the cluster's default Gateway, like `10.100.1.1`. Other LoadBalancer
+The first usable address of a pool is the cluster's default Gateway, like `10.100.1.1`. Other LoadBalancer
 Services in the cluster get the rest of the pool.
 
 !!! note "Keep DHCP out of the slots"

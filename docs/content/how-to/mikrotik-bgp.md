@@ -1,3 +1,7 @@
+---
+description: "Set up a MikroTik router to take the clusters' LoadBalancer IPs over BGP, with ECMP."
+---
+
 # Set up BGP on a MikroTik
 
 With [`loadBalancers.announce: bgp`](../getting-started/values.md#loadbalancersannounce), the
@@ -66,7 +70,8 @@ Any unused private range works, as long as it doesn't overlap the clusters' pod 
   Creating the VLAN on the router, the switch and the Proxmox bridge isn't covered here.
 - No DHCP server on the VLAN. Forge gives every node a static address, and hands out all of the
   node subnet except the first `/28`, see [Plan the networks and slots](networking.md). If you need DHCP
-  there anyway, keep its pool inside that block, like `192.168.30.2` to `192.168.30.14`.
+  there anyway, like for the management cluster's static lease, keep its pool inside
+  that block, like `192.168.30.2` to `192.168.30.14`.
 
 ## The BGP instance
 
@@ -207,7 +212,7 @@ Create a cluster with Forge. Once its workers are up, each of them has a session
 /routing bgp session print
 ```
 
-Every cluster's default Gateway has the second address of its pool, like `10.100.1.1` for slot 1, so
+Every cluster's default Gateway has the first usable address of its pool, like `10.100.1.1` for slot 1, so
 its route shows up as soon as the Gateway is ready. There is one route per worker, all marked with
 `+` for ECMP.
 
@@ -231,5 +236,4 @@ while `/ip route print` only shows the ones it uses. A route with an `F` flag in
 In Forge, the machines table on a cluster's page shows each worker's BGP sessions, and the cluster
 list counts the nodes with established ones.
 
-The Gateway and Proxy test on the cluster's page checks the
-whole way from your browser to a pod.
+The **Gateway & Proxy test** on the cluster's page checks the whole way from your browser to a pod.

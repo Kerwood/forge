@@ -1,3 +1,7 @@
+---
+description: "What Forge does, and how it plans networks, DNS, certificates and add-ons for Talos clusters on Proxmox."
+---
+
 # Overview
 
 Forge is a web console that runs in a Cluster API management cluster and provisions Talos clusters
@@ -20,7 +24,7 @@ or with L2 announcements, and runs the clusters' Gateways. You can read more abo
 
 When configuring Forge, you set a domain and a DNS-01 solver for cert-manager, which the clusters use
 for their certificates. Each cluster comes with a default Cilium Gateway, which serves
-`*.<cluster-name>.<zone>`, eg. `*.bender.k8s.example.org`, with a Let's Encrypt wildcard
+`*.<cluster-name>.<zone>`, like `*.bender.k8s.example.org`, with a Let's Encrypt wildcard
 certificate. The zone defaults to `k8s.<domain>`.
 
 See [`domain`](values.md#domain) and [`acme`](values.md#acme).
@@ -30,13 +34,13 @@ See [`domain`](values.md#domain) and [`acme`](values.md#acme).
 Forge plans every cluster's addresses itself, from two networks in its settings, so you never pick
 IPs for a cluster. Each cluster gets a **slot**, a share of both networks that nothing else uses.
 
-- **The node network,** eg. `192.168.30.0/24`, is cut into blocks of a fixed size, `/28` by default.
+- **The node network,** like `192.168.30.0/24`, is cut into blocks of a fixed size, `/28` by default.
   Each block holds a cluster's Kubernetes API VIP and its nodes.
-- **The LoadBalancer network,** eg. `10.100.0.0/20`, is cut into one pool for each `/28` block
+- **The LoadBalancer network,** like `10.100.0.0/20`, is cut into one pool for each `/28` block
   of the node network, so a `/20` gives 16 `/24` pools. A cluster gets the pool with the same number
-  as its block, for its LoadBalancer IPs, and the pool's first address is its default Gateway.
+  as its block, for its LoadBalancer IPs, and the pool's first usable address is its default Gateway.
 
-![The slots on the Settings page](../assets/screenshots/ip-layout.png){ .forge-shot }
+![The slots on the Settings page](../assets/screenshots/ip-layout.webp){ .forge-shot width=2560 height=679 loading=lazy }
 
 Slot 0 is kept for your router and other hosts, so a `/24` in `/28` slots gives 15 clusters of up to
 11 nodes each. A slot is claimed when the cluster is created, and freed when it is deleted.
@@ -58,7 +62,7 @@ name under it resolves to the right Gateway, in every cluster. See
 
 With NetBird enabled, clusters are provisioned with the NetBird proxy operator. It lets you expose
 your Kubernetes services through NetBird's reverse proxy, with NetBird authentication in front, without opening
-any ports.
+any ports. See [Use the NetBird ProxyService](../how-to/proxyservice.md).
 
 NetBird's own Kubernetes operator doesn't have proper support for proxy services yet, so I built my own, which you can
 find at [kerwood/netbird-proxy-operator](https://github.com/Kerwood/netbird-proxy-operator).
@@ -78,9 +82,9 @@ patch.
 
 ## Kubernetes OIDC issuer URL
 
-Every cluster gets its service account issuer URL set to `https://oidc.<cluster-name>.<zone>`, which
-can be used for workload identity federation. The OIDC discovery add-on serves the issuer's discovery
-document and signing keys on the cluster's default Gateway. A cloud provider has to fetch those from
+With a DNS zone, every new cluster gets its service account issuer URL set to
+`https://oidc.<cluster-name>.<zone>`, which can be used for workload identity federation. The
+OIDC discovery add-on serves the issuer's discovery document and signing keys on the cluster's default Gateway. A cloud provider has to fetch those from
 the internet, so the add-on can also make the issuer URL public through NetBird's reverse proxy.
 You can read more about how that works in
 [Workload Identity Federation Between a Talos Cluster and Keycloak](https://linuxblog.xyz/posts/talos-keycloak-workload-identity-federation/).
@@ -95,7 +99,7 @@ proxy. Each address shows up as a link once it works, so you can check BGP or L2
 certificate and NetBird end to end, on a new cluster or after changing the settings. Another click
 removes it again.
 
-![The Gateway & Proxy test on a cluster's page](../assets/screenshots/gateway-test.png){ .forge-shot }
+![The Gateway & Proxy test on a cluster's page](../assets/screenshots/gateway-test.webp){ .forge-shot width=2368 height=412 loading=lazy }
 
 ## Taken care of
 

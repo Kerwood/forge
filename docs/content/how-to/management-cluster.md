@@ -1,3 +1,7 @@
+---
+description: "Set up a Cluster API management cluster on a single Talos node, with a Proxmox API token and a Talos template."
+---
+
 # Set up a management cluster
 
 Forge runs in a Cluster API management cluster, and needs a Proxmox API token and a Talos VM

@@ -1,3 +1,7 @@
+---
+description: "What Forge needs before you install it, from Cluster API and the networks to a domain and DNS."
+---
+
 # Requirements
 
 This page lists what Forge needs before you install it. It doesn't show how to set each part up, but
@@ -20,7 +24,8 @@ Cluster API must be installed with these providers:
 | [Cluster API](https://cluster-api.sigs.k8s.io) | The core, with `Cluster`, `Machine` and `MachineDeployment` |
 | [Proxmox](https://github.com/ionos-cloud/cluster-api-provider-proxmox) (CAPMOX) | The VMs |
 | [In-cluster IPAM](https://github.com/kubernetes-sigs/cluster-api-ipam-provider-in-cluster) | The nodes' static addresses |
-| [Talos bootstrap and control plane](https://github.com/siderolabs/cluster-api-bootstrap-provider-talos) | Talos on the VMs |
+| [Talos bootstrap](https://github.com/siderolabs/cluster-api-bootstrap-provider-talos) (CABPT) | The nodes' Talos machine config |
+| [Talos control plane](https://github.com/siderolabs/cluster-api-control-plane-provider-talos) (CACPPT) | The control plane nodes and etcd |
 | [Helm add-on provider](https://github.com/kubernetes-sigs/cluster-api-addon-provider-helm) (CAAPH) | The add-ons in every cluster |
 
 [Set up a management cluster](../how-to/management-cluster.md) shows how to set up a one-node
@@ -113,7 +118,7 @@ Encrypt wildcard certificate. For that, you need:
 !!! tip "Without forwarding"
 
     If you can't forward the subdomain, you can turn Forge's DNS server off and make a wildcard record
-    for each cluster yourself, in any DNS, like your DNS provider, eg. Cloudflare. The records point at
+    for each cluster yourself, in any DNS, like at your DNS provider. The records point at
     private IPs, which some routers and resolvers drop as DNS rebinding protection.
 
 See [Set up DNS](../how-to/dns.md).
@@ -133,7 +138,8 @@ each cluster's OIDC issuer public. Forge doesn't set NetBird up, so it needs:
     route to the node subnet. The Kubernetes API is on each cluster's VIP, port `6443`, and the Talos
     API on the nodes, port `50000`, both in the node subnet.
 
-See [Set up workload identity federation](../how-to/workload-identity.md).
+See [Use the NetBird ProxyService](../how-to/proxyservice.md) and
+[Set up workload identity federation](../how-to/workload-identity.md).
 
 ## For the console (optional)
 

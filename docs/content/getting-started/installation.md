@@ -1,3 +1,7 @@
+---
+description: "Install Forge with its Helm chart, step by step, and upgrade or uninstall it."
+---
+
 # Installation
 
 Forge is installed with its Helm chart, in the management cluster, and everything about it is set in
@@ -35,14 +39,14 @@ proxmox:
   templateID: 9000
 
 nodes:
-  network: 10.5.30.0/24
-  gateway: 10.5.30.1
+  network: 192.168.30.0/24
+  gateway: 192.168.30.1
   vlan: 30
   dnsServers:
-    - 10.5.10.53
+    - 192.168.1.53
 
 loadBalancers:
-  network: 10.0.96.0/20
+  network: 10.100.0.0/20
   announce: bgp
 
 domain: example.org
@@ -185,7 +189,7 @@ The cog in the console's header opens **Settings**. It shows the settings Forge 
 defaults and the settings that follow from others, the IP layout of the slots, and whether each
 secret is set.
 
-![The Settings page](../assets/screenshots/settings.png){ .forge-shot }
+![The Settings page](../assets/screenshots/settings.webp){ .forge-shot width=2560 height=2400 loading=lazy }
 
 ## Upgrading Forge
 

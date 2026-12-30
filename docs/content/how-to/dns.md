@@ -1,7 +1,11 @@
+---
+description: "Forward a DNS zone to Forge, so every cluster's names resolve to its default Gateway."
+---
+
 # Set up DNS
 
 Every cluster's default Gateway gets a name with a DNS zone in Forge's settings. Forge knows each
-Gateway's IP, so it answers DNS for the zone itself. Every name under `<cluster>.<zone>`, like
+Gateway's IP, so it answers DNS for the zone itself. Every name under `<cluster-name>.<zone>`, like
 `whoami.bender.k8s.example.org`, resolves to that cluster's default Gateway. New clusters resolve as
 soon as they have a slot, and deleted ones stop resolving, with nothing to update.
 
@@ -101,7 +105,7 @@ challenge goes through your DNS provider and not through Forge.
 
 ### A record for each cluster
 
-Each cluster needs a wildcard record, `*.<cluster>.<zone>`, to its Gateway IP. The **Default
+Each cluster needs a wildcard record, `*.<cluster-name>.<zone>`, to its Gateway IP. The **Default
 Gateway** card on the cluster's page shows the IP, and the Settings page reminds you of the record.
 
 | Name | Type | Value |

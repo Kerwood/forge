@@ -1,3 +1,7 @@
+---
+description: "Make the clusters' LoadBalancer IPs reachable with ARP, without a BGP router."
+---
+
 # Set up L2 announcements
 
 With [`loadBalancers.announce: l2`](../getting-started/values.md#loadbalancersannounce), a node
@@ -118,7 +122,7 @@ loadBalancers:
 
 ## Checking it
 
-Create a cluster with Forge. Its default Gateway gets the second address of its pool, like
+Create a cluster with Forge. Its default Gateway gets the first usable address of its pool, like
 `192.168.31.17` for slot 1. From a client, check that it answers.
 
 ```sh
@@ -127,5 +131,4 @@ curl -I http://192.168.31.17
 
 On the router, the IP shows up in the ARP table with the MAC address of the node holding it.
 
-The Gateway and Proxy test on the cluster's page checks the
-whole way from your browser to a pod.
+The **Gateway & Proxy test** on the cluster's page checks the whole way from your browser to a pod.

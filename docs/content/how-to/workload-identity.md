@@ -1,3 +1,7 @@
+---
+description: "Let a cloud provider trust a cluster's service account tokens, with a stable issuer and OIDC discovery."
+---
+
 # Set up workload identity federation
 
 This page makes a cluster's service account tokens trusted by a cloud provider, so pods get cloud
@@ -16,7 +20,7 @@ accounts all work the same way. They need two things from the cluster:
 ## The service account issuer
 
 With a DNS zone in Forge's settings, see [Set up DNS](dns.md), every new cluster gets the issuer
-`https://oidc.<cluster>.<zone>`, like `https://oidc.bender.k8s.example.org`, instead of Talos'
+`https://oidc.<cluster-name>.<zone>`, like `https://oidc.bender.k8s.example.org`, instead of Talos'
 default.
 
 The issuer is set when the cluster is created. A cluster created before Forge had a zone keeps its

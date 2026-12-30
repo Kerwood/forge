@@ -1,7 +1,11 @@
+---
+description: "Publish an app on a cluster's default Gateway with an HTTPRoute."
+---
+
 # Create an HTTPRoute
 
 Every cluster Forge creates has a default Gateway, so an app only needs an `HTTPRoute` to be
-reachable. There is no Gateway, LoadBalancer Service or certificate to setup.
+reachable. There is no Gateway, LoadBalancer Service or certificate to set up.
 
 This page puts a small app on the default Gateway of a cluster called `bender`, with the zone `k8s.example.org`.
 
