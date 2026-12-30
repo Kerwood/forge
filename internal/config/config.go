@@ -455,8 +455,6 @@ type DNS struct {
 	Zone string `json:"zone"`
 	// Server is whether Forge answers DNS for the zone.
 	Server bool `json:"server"`
-	// Listen is the address the DNS server listens on, UDP and TCP.
-	Listen string `json:"listen"`
 }
 
 // DNSServer reports whether Forge answers DNS for the zone.
@@ -557,7 +555,6 @@ type MachineSize struct {
 // WorkerLimits are the defaults and upper limits of the worker fields in the create form.
 type WorkerLimits struct {
 	Default      MachineSize `json:"default"`
-	MaxReplicas  int         `json:"maxReplicas"`
 	MaxCores     int         `json:"maxCores"`
 	MaxMemoryMiB int         `json:"maxMemoryMiB"`
 	MaxDiskGB    int         `json:"maxDiskGB"`
@@ -616,8 +613,7 @@ func Default() Config {
 			OIDCDiscovery:        Chart{Repo: kerwoodCharts, Name: "capi-oidc-discovery", Version: "1.1.0"},
 			NetBirdProxyOperator: Chart{Repo: kerwoodCharts, Name: "netbird-proxy-operator", Version: "0.1.2"},
 		},
-		// Not 5353, which is mDNS, open on most desktops.
-		DNS: DNS{Server: true, Listen: ":8053"},
+		DNS: DNS{Server: true},
 		ACME: ACME{
 			Server: "https://acme-v02.api.letsencrypt.org/directory",
 		},
@@ -627,7 +623,6 @@ func Default() Config {
 		ControlPlane: MachineSize{Cores: 2, MemoryMiB: 4096, DiskGB: 10},
 		Workers: WorkerLimits{
 			Default:      MachineSize{Cores: 2, MemoryMiB: 4096, DiskGB: 10},
-			MaxReplicas:  10, // A /28 slot has room for 11 nodes, including the control plane.
 			MaxCores:     16,
 			MaxMemoryMiB: 65536,
 			MaxDiskGB:    500,
@@ -742,6 +737,7 @@ func (c Config) validate() []error {
 		add("proxmox.format: %q must be raw, qcow2 or vmdk", f)
 	}
 	errs = append(errs, c.validateNetworks()...)
+	errs = append(errs, c.validateMachines()...)
 
 	required("talos.installerImage", c.Talos.InstallerImage)
 	if c.Talos.Schematic == "" && c.Talos.InstallerImage == FactoryInstaller {
@@ -793,6 +789,66 @@ func (c Config) validate() []error {
 			add("acme.dns01 has no DNS provider, like cloudflare or route53")
 		}
 		errs = append(errs, c.ACME.checkSecretRefs()...)
+	}
+	return errs
+}
+
+// The smallest VMs Talos runs on, from its system requirements. The create
+// form takes worker memory in whole GB, so worker memory must be whole GB too.
+const (
+	minControlPlaneMemoryMiB = 2048
+	minWorkerMemoryMiB       = 1024
+	minDiskGB                = 10
+)
+
+// validateMachines checks the control plane's size, and the workers' default
+// size and limits in the create form.
+func (c Config) validateMachines() []error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	atLeast := func(field string, value, min int, unit string) bool {
+		if value < min {
+			add("%s: %d is too small, the least is %d%s", field, value, min, unit)
+			return false
+		}
+		return true
+	}
+	wholeGB := func(field string, value int) {
+		if value%1024 != 0 {
+			add("%s: %d must be whole GB, a multiple of 1024, since the create form takes GB", field, value)
+		}
+	}
+	atMost := func(field string, value int, maxField string, max int) {
+		if value > max {
+			add("%s: %d is more than %s, %d", field, value, maxField, max)
+		}
+	}
+
+	cp := c.ControlPlane
+	atLeast("controlPlane.cores", cp.Cores, 1, "")
+	atLeast("controlPlane.memoryMiB", cp.MemoryMiB, minControlPlaneMemoryMiB, " MiB, Talos' minimum for a control plane node")
+	atLeast("controlPlane.diskGB", cp.DiskGB, minDiskGB, " GB, Talos' minimum")
+
+	w := c.Workers
+	maxCores := atLeast("workers.maxCores", w.MaxCores, 1, "")
+	maxMemory := atLeast("workers.maxMemoryMiB", w.MaxMemoryMiB, minWorkerMemoryMiB, " MiB, Talos' minimum for a worker")
+	if maxMemory {
+		wholeGB("workers.maxMemoryMiB", w.MaxMemoryMiB)
+	}
+	maxDisk := atLeast("workers.maxDiskGB", w.MaxDiskGB, minDiskGB, " GB, Talos' minimum")
+
+	d := w.Default
+	if atLeast("workers.default.cores", d.Cores, 1, "") && maxCores {
+		atMost("workers.default.cores", d.Cores, "workers.maxCores", w.MaxCores)
+	}
+	if atLeast("workers.default.memoryMiB", d.MemoryMiB, minWorkerMemoryMiB, " MiB, Talos' minimum for a worker") {
+		wholeGB("workers.default.memoryMiB", d.MemoryMiB)
+		if maxMemory {
+			atMost("workers.default.memoryMiB", d.MemoryMiB, "workers.maxMemoryMiB", w.MaxMemoryMiB)
+		}
+	}
+	if atLeast("workers.default.diskGB", d.DiskGB, minDiskGB, " GB, Talos' minimum") && maxDisk {
+		atMost("workers.default.diskGB", d.DiskGB, "workers.maxDiskGB", w.MaxDiskGB)
 	}
 	return errs
 }

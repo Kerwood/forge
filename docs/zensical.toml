@@ -1,0 +1,110 @@
+# Forge's documentation, built with Zensical: https://zensical.org
+#
+#   just docs         # http://localhost:8000, rebuilds on changes
+#   just docs-build   # a strict build into docs/site
+
+[project]
+site_name = "Forge"
+site_description = "A web console for creating Talos Kubernetes clusters on Proxmox with Cluster API."
+site_author = "Patrick Kerwood"
+copyright = "Patrick Kerwood · Powered by a bunch of small penguins."
+
+repo_url = "https://github.com/kerwood/forge"
+repo_name = "kerwood/forge"
+edit_uri = "edit/main/docs/content/"
+
+# The pages, in docs/content.
+docs_dir = "content"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    { "Overview" = "getting-started/overview.md" },
+    { "Requirements" = "getting-started/requirements.md" },
+    { "Installation" = "getting-started/installation.md" },
+    { "Helm values" = "getting-started/values.md" },
+    { "Addons" = "getting-started/addons.md" },
+  ] },
+  { "How-to" = [
+    { "Set up a management cluster" = "how-to/management-cluster.md" },
+    { "Set up BGP on a MikroTik" = "how-to/mikrotik-bgp.md" },
+    { "Set up L2 announcements" = "how-to/l2-announcements.md" },
+    { "Plan the networks and slots" = "how-to/networking.md" },
+    { "Set up DNS" = "how-to/dns.md" },
+    { "Create an HTTPRoute" = "how-to/httproute.md" },
+    { "Use the NetBird ProxyService" = "how-to/proxyservice.md" },
+    { "Set up workload identity federation" = "how-to/workload-identity.md" },
+  ] },
+]
+
+extra_css = ["stylesheets/forge.css"]
+extra_javascript = ["javascripts/forge.js"]
+
+[project.theme]
+language = "en"
+logo = "assets/logo.svg"
+favicon = "assets/logo.svg"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[project.theme.icon]
+repo = "fontawesome/brands/github"
+
+[project.theme.font]
+text = "Inter"
+code = "JetBrains Mono"
+
+# Dark only, like the console. The colors are Forge's own, see
+# stylesheets/forge.css.
+[[project.theme.palette]]
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+
+[project.extra]
+# No "Made with Zensical" in the footer.
+generator = false
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/kerwood/forge"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true

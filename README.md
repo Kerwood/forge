@@ -128,3 +128,26 @@ Its ServiceAccount can read every Secret in the `clusters` namespace, which hold
 kubeconfig, talosconfig and CAs, since Kubernetes RBAC can't limit access to Secrets by name pattern.
 
 If an ingress or proxy sits in front of it, it must not buffer responses, or the event stream stalls.
+
+## Releasing
+
+Forge and its chart have separate versions: the chart's `appVersion` is the Forge release it
+installs, and its `version` is the chart's own.
+
+1. Push a tag like `v0.2.0`. The Release workflow tests, pushes `ghcr.io/kerwood/forge:0.2.0` and
+   `latest`, and creates the GitHub release.
+2. Set `appVersion: "0.2.0"` in `chart/Chart.yaml`, bump the chart's `version`, and push to main. The
+   Chart Releaser workflow releases the chart from [helm-charts](https://github.com/kerwood/helm-charts).
+
+Every chart change needs a new chart `version`, since a version that is released already is skipped.
+Bump it by what `helm upgrade` means for someone running the chart:
+
+| Change | Chart version |
+| --- | --- |
+| A Forge patch release, without new or changed settings | patch |
+| A Forge release with new settings or features, all optional | minor |
+| A fix in the chart only | patch |
+| A setting removed or renamed, or anything else that needs changed values | major |
+
+The values are Forge's settings, and Forge refuses unknown ones, so a Forge release that adds, renames
+or removes a setting changes the chart too: bump the chart by that, not by the Forge version.

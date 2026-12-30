@@ -18,26 +18,6 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
-{{/*
-The values that are the chart's own, not Forge's settings. The rest of the
-values are Forge's config file.
-*/}}
-{{- define "forge.chartKeys" -}}
-image imagePullSecrets service dnsService ingress httpRoute resources podAnnotations podLabels nodeSelector tolerations affinity global
-{{- end -}}
-
-{{/* Forge's settings: the values without the chart's own and the secrets. */}}
-{{- define "forge.config" -}}
-{{- $chartKeys := splitList " " (include "forge.chartKeys" .) -}}
-{{- $config := dict -}}
-{{- range $key, $value := .Values -}}
-{{- if not (has $key $chartKeys) }}{{ $_ := set $config $key $value }}{{ end -}}
-{{- end -}}
-{{- $_ := set $config "netbird" (omit (.Values.netbird | default dict) "apiKey" "existingSecret") -}}
-{{- $_ = set $config "acme" (omit (.Values.acme | default dict) "credentials" "existingSecret") -}}
-{{- toYaml $config -}}
-{{- end -}}
-
 {{/* The namespace that holds the clusters, where Forge has its rights. */}}
 {{- define "forge.clustersNamespace" -}}
 {{- .Values.namespace | default "clusters" -}}
@@ -50,11 +30,6 @@ unless dns.server is false.
 {{- define "forge.dnsServer" -}}
 {{- $dns := .Values.dns | default dict -}}
 {{- if and (or $dns.zone .Values.domain) (ne (toString $dns.server) "false") }}true{{ end -}}
-{{- end -}}
-
-{{/* The port of dns.listen, like ":8053". */}}
-{{- define "forge.dnsPort" -}}
-{{- (.Values.dns | default dict).listen | default ":8053" | splitList ":" | last -}}
 {{- end -}}
 
 {{- define "forge.netbirdSecret" -}}

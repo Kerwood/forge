@@ -1,0 +1,367 @@
+/*
+ * Forge's colors, from the console's theme (assets/css/globals.css): a mauve
+ * base with a purple accent, dark only, like the console.
+ */
+
+:root {
+  --forge-purple: oklch(0.496 0.265 301.924);
+  --forge-purple-bright: oklch(0.627 0.265 303.9);
+  --forge-purple-soft: oklch(0.827 0.119 306.383);
+  --forge-radius: 0.75rem;
+}
+
+/* Dark, the console's colors. */
+[data-md-color-scheme="slate"] {
+  --md-hue: 326;
+  --forge-bg: oklch(0.145 0.008 326);
+  --forge-card: oklch(0.212 0.019 322.12);
+  --forge-muted: oklch(0.263 0.024 320.12);
+  --forge-border: oklch(1 0 0 / 10%);
+
+  --md-default-bg-color: var(--forge-bg);
+  --md-default-fg-color: oklch(0.985 0 0);
+  --md-default-fg-color--light: oklch(0.711 0.019 323.02);
+  --md-default-fg-color--lighter: oklch(0.711 0.019 323.02 / 55%);
+  --md-default-fg-color--lightest: oklch(1 0 0 / 10%);
+  --md-typeset-color: oklch(0.985 0 0 / 86%);
+
+  --md-primary-fg-color: oklch(0.438 0.218 303.724);
+  --md-primary-fg-color--light: var(--forge-purple-bright);
+  --md-primary-fg-color--dark: oklch(0.38 0.19 303.7);
+  --md-primary-bg-color: oklch(0.977 0.014 308.299);
+  --md-primary-bg-color--light: oklch(0.977 0.014 308.299 / 70%);
+  --md-accent-fg-color: var(--forge-purple-bright);
+  --md-accent-fg-color--transparent: oklch(0.627 0.265 303.9 / 12%);
+  --md-accent-bg-color: oklch(0.977 0.014 308.299);
+
+  --md-typeset-a-color: var(--forge-purple-soft);
+  --md-code-bg-color: var(--forge-card);
+  --md-code-fg-color: oklch(0.92 0.01 320);
+  --md-typeset-table-color: var(--forge-border);
+  --md-typeset-mark-color: oklch(0.627 0.265 303.9 / 30%);
+  --md-footer-bg-color: var(--forge-bg);
+  --md-footer-bg-color--dark: var(--forge-bg);
+
+  --md-admonition-bg-color: var(--forge-card);
+}
+
+/* The header and tabs on the page's background, with a border, like the
+   console's header. */
+.md-header,
+.md-tabs {
+  background-color: var(--forge-bg);
+  color: var(--md-default-fg-color);
+}
+.md-header {
+  border-bottom: 1px solid var(--forge-border);
+  box-shadow: none;
+}
+.md-header--shadow {
+  box-shadow: none;
+}
+.md-tabs {
+  border-bottom: 1px solid var(--forge-border);
+}
+.md-tabs__link {
+  opacity: 1;
+  color: var(--md-default-fg-color--light);
+}
+.md-tabs__item--active .md-tabs__link,
+.md-tabs__link:hover {
+  color: var(--md-default-fg-color);
+}
+.md-header__button.md-logo img {
+  height: 1.6rem;
+  border-radius: 0.35rem;
+}
+.md-search__form {
+  background-color: var(--forge-card);
+  border: 1px solid var(--forge-border);
+  border-radius: 0.5rem;
+}
+.md-footer {
+  border-top: 1px solid var(--forge-border);
+}
+.md-footer-meta {
+  background-color: var(--forge-bg);
+}
+
+/* Headings and text, set in Inter like the console. */
+.md-typeset h1 {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--md-default-fg-color);
+}
+.md-typeset h2,
+.md-typeset h3 {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.md-typeset a {
+  text-decoration: none;
+}
+.md-typeset a:hover {
+  color: var(--forge-purple-bright);
+}
+
+/* Code, tables and admonitions as the console's cards: a darker surface, a
+   thin border and rounded corners. */
+.md-typeset pre > code,
+.md-typeset .highlight {
+  border-radius: var(--forge-radius);
+}
+.md-typeset pre {
+  border: 1px solid var(--forge-border);
+  border-radius: var(--forge-radius);
+}
+.md-typeset :not(pre) > code {
+  border: 1px solid var(--forge-border);
+  border-radius: 0.35rem;
+}
+.md-typeset table:not([class]) {
+  border: 1px solid var(--forge-border);
+  border-radius: var(--forge-radius);
+  overflow: hidden;
+  box-shadow: none;
+}
+.md-typeset table:not([class]) th {
+  background-color: var(--forge-card);
+  color: var(--md-default-fg-color--light);
+  font-weight: 500;
+  text-transform: uppercase;
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
+}
+.md-typeset table:not([class]) td {
+  border-top: 1px solid var(--forge-border);
+}
+.md-typeset .admonition,
+.md-typeset details {
+  border-radius: var(--forge-radius);
+  border-width: 1px;
+  box-shadow: none;
+}
+
+/* Buttons, like the console's: a solid purple one and an outlined one. */
+.md-typeset .md-button {
+  border-radius: 0.5rem;
+  border: 1px solid var(--forge-border);
+  color: var(--md-default-fg-color);
+  font-weight: 500;
+  padding: 0.55em 1.4em;
+}
+.md-typeset .md-button:hover,
+.md-typeset .md-button:focus {
+  background-color: var(--forge-muted);
+  border-color: var(--forge-border);
+  color: var(--md-default-fg-color);
+}
+.md-typeset .md-button--primary {
+  background-color: var(--md-primary-fg-color);
+  border-color: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+}
+.md-typeset .md-button--primary:hover,
+.md-typeset .md-button--primary:focus {
+  background-color: var(--forge-purple-bright);
+  border-color: var(--forge-purple-bright);
+  color: var(--md-primary-bg-color);
+}
+
+/* Grid cards, as the console's cards, with room between them. */
+.md-typeset .grid {
+  grid-gap: 1rem;
+  gap: 1rem;
+}
+.md-typeset .grid.cards > ul > li,
+.md-typeset .grid > .card {
+  background-color: var(--forge-card);
+  border: 1px solid var(--forge-border);
+  border-radius: var(--forge-radius);
+  transition: border-color 150ms;
+}
+.md-typeset .grid.cards > ul > li:hover,
+.md-typeset .grid > .card:hover {
+  border-color: oklch(0.627 0.265 303.9 / 55%);
+  box-shadow: none;
+}
+.md-typeset .grid.cards .lg {
+  color: var(--forge-purple-bright);
+}
+
+/* Screenshots of the console. */
+.md-typeset img.forge-shot {
+  display: block;
+  border: 1px solid var(--forge-border);
+  border-radius: var(--forge-radius);
+  box-shadow: 0 1rem 3rem -1rem oklch(0.438 0.218 303.724 / 35%);
+  /* Room for the glow, so the text below isn't tinted. */
+  margin-top: 2rem;
+  margin-bottom: 2.5rem;
+}
+
+/* The home page's hero: the logo, the name, the pitch and the buttons, on a
+   soft purple glow. */
+.forge-hero {
+  position: relative;
+  text-align: center;
+  padding: 2.5rem 0 1.5rem;
+}
+.forge-hero::before {
+  content: "";
+  position: absolute;
+  inset: -2rem 10% auto;
+  height: 18rem;
+  background: radial-gradient(closest-side, oklch(0.627 0.265 303.9 / 28%), transparent);
+  filter: blur(10px);
+  z-index: -1;
+  pointer-events: none;
+}
+.md-typeset .forge-hero img.forge-hero__logo {
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 1.1rem;
+  box-shadow: 0 0.8rem 2.5rem -0.6rem oklch(0.627 0.265 303.9 / 70%);
+}
+.md-typeset .forge-hero h1 {
+  color: var(--md-default-fg-color);
+  font-size: 3rem;
+  margin: 0.8rem 0 0.4rem;
+}
+/* The title's permalink takes room even when hidden, which pushes the title
+   off center. */
+.md-typeset .forge-hero h1 .headerlink {
+  display: none;
+}
+.md-typeset .forge-hero .forge-hero__tagline {
+  font-size: 1.15rem;
+  color: var(--md-default-fg-color);
+  margin: 0 auto 0.6rem;
+  max-width: 34rem;
+}
+.md-typeset .forge-hero .forge-hero__text {
+  color: var(--md-default-fg-color--light);
+  margin: 0 auto 1.6rem;
+  max-width: 36rem;
+}
+.md-typeset .forge-hero .md-button {
+  margin: 0.25rem;
+}
+.forge-hero + p {
+  margin-top: 1.5rem;
+}
+
+/* Addresses and settings in tables stay on one line. */
+.md-typeset table:not([class]) code {
+  white-space: nowrap;
+}
+
+/* Notes in Forge's purple, rather than the theme's blue. */
+.md-typeset .admonition.note,
+.md-typeset details.note {
+  border-color: var(--forge-purple-bright);
+}
+.md-typeset .note > .admonition-title,
+.md-typeset .note > summary {
+  background-color: oklch(0.627 0.265 303.9 / 10%);
+}
+.md-typeset .note > .admonition-title::before,
+.md-typeset .note > summary::before {
+  background-color: var(--forge-purple-bright);
+}
+.md-typeset .admonition.note,
+.md-typeset details.note {
+  background-color: var(--forge-card);
+}
+
+/* Screenshots open full size when clicked (javascripts/forge.js). */
+.md-typeset img.forge-shot {
+  cursor: zoom-in;
+}
+
+.forge-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: rgb(0 0 0 / 0.85);
+  cursor: zoom-out;
+  animation: forge-lightbox-in 150ms ease-out;
+}
+
+.forge-lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 0.5rem;
+  box-shadow: 0 1rem 3rem rgb(0 0 0 / 0.6);
+}
+
+@keyframes forge-lightbox-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* The site name in the header links to the front page (javascripts/forge.js). */
+.md-header__topic:first-child {
+  cursor: pointer;
+}
+
+/* The GitHub link sits as far from the right edge as the logo does from the
+   left: as wide as its text, with the logo's margin and padding (0.6rem). */
+.md-header__source {
+  width: auto;
+  margin-right: 0.6rem;
+}
+
+.md-header__source .md-source__repository {
+  max-width: none;
+}
+
+/* Collapsible "On this page" on pages with .forge-toc-collapse, see
+   javascripts/forge.js. An entry's values show when it is the one you're
+   reading, or opened with its chevron, and not closed with it. */
+.forge-toc-collapsible .forge-toc-parent {
+  position: relative;
+}
+/* Hidden from the first paint, keyed on the page's marker, so the values
+   don't show for a moment before the script has run. */
+body:has(.md-content .forge-toc-collapse) .md-nav--secondary > .md-nav__list > .md-nav__item > nav.md-nav {
+  display: none;
+}
+body:has(.md-content .forge-toc-collapse) .md-nav--secondary > .md-nav__list > .forge-toc-open > nav.md-nav,
+body:has(.md-content .forge-toc-collapse) .md-nav--secondary > .md-nav__list > .forge-toc-current:not(.forge-toc-closed) > nav.md-nav {
+  display: block;
+}
+.forge-toc-toggle {
+  position: absolute;
+  top: 0.1rem;
+  right: 0;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--md-default-fg-color--light);
+  cursor: pointer;
+}
+.forge-toc-toggle::before {
+  content: "";
+  display: block;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.forge-toc-toggle:hover {
+  color: var(--md-accent-fg-color);
+}
+.forge-toc-open > .forge-toc-toggle::before,
+.forge-toc-current:not(.forge-toc-closed) > .forge-toc-toggle::before {
+  transform: rotate(45deg);
+}

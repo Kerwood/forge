@@ -8,6 +8,10 @@ image := "ghcr.io/kerwood/forge:latest"
 tailwind_version := "v4.3.5"
 tailwind := "bin/tailwindcss"
 
+# List the recipes
+default:
+    @just --list
+
 # Download the Tailwind CSS standalone CLI into bin/, checked against the release checksums
 tools:
     #!/usr/bin/env bash
@@ -48,15 +52,33 @@ add +components:
     go tool templ generate
     go mod tidy
 
+# Regenerate, then vet and test the Go code
 test: generate
     go vet ./...
     go test ./...
 
+# Build the image with the Dockerfile
 image: generate
     docker build -t {{image}} .
 
-# Lint the Helm chart in chart/, and render it with config.example.yaml as
-# its values
+# Lint the Helm chart, and render it with config.example.yaml as its values
 chart:
     helm lint chart -f config.example.yaml
     helm template forge chart -f config.example.yaml > /dev/null
+
+# Zensical for the docs in docs/, run from its image, as your own user so
+# docs/site and docs/.cache aren't owned by root.
+zensical := "zensical/zensical:0.1.6"
+zensical_run := "docker run --rm --user $(id -u):$(id -g) -v \"$PWD/docs\":/docs:z"
+
+# Live-reloading preview of the docs on http://localhost:<port>
+docs port="8000":
+    {{ zensical_run }} -it -p {{ port }}:8000 {{ zensical }}
+
+# Strict build of the docs into docs/site: warnings fail it
+docs-build:
+    {{ zensical_run }} {{ zensical }} build --clean --strict
+
+# Remove the docs' build output
+docs-clean:
+    rm -rf docs/site docs/.cache

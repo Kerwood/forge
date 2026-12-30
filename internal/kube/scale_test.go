@@ -54,11 +54,16 @@ func TestCheckSettled(t *testing.T) {
 
 func TestWorkerLimits(t *testing.T) {
 	cfg := testConfig(t)
-	// A slot has room for 11 nodes, and the config allows 10 workers.
+	// A /28 slot has room for 11 nodes, control plane included.
 	if got := MaxWorkers(cfg, 1); got != 10 {
 		t.Errorf("MaxWorkers with 1 control plane node = %d, want 10", got)
 	}
 	if got := MaxWorkers(cfg, HAControlPlaneReplicas); got != 8 {
 		t.Errorf("MaxWorkers with HA = %d, want 8", got)
+	}
+	// Bigger slots hold more workers: a /27 has room for 27 nodes.
+	cfg.Nodes.SlotSize = 27
+	if got := MaxWorkers(cfg, 1); got != 26 {
+		t.Errorf("MaxWorkers in a /27 = %d, want 26", got)
 	}
 }

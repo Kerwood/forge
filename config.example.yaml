@@ -7,7 +7,8 @@
 # startup and lists every problem it finds.
 #
 # Secrets are never read from this file, only from the environment, which the
-# Helm chart sets from netbird.apiKey and acme.credentials:
+# Helm chart sets from netbird.apiKey and acme.credentials, or the Secrets
+# named in their existingSecret:
 #   NETBIRD_API_KEY       a NetBird service user's token, for netbird.enabled.
 #   ACME_DNS01_<KEY>      the DNS provider's credentials for acme.dns01, which
 #                         go into each cluster as the Secret acme-dns01:
@@ -149,9 +150,9 @@ talos:
   # the installer is <installerImage>/<schematic>:<version>. Defaults to the
   # Image Factory's. A mirror of the Image Factory works the same; for an
   # image of your own, set schematic to "", and this becomes
-  # registry.example.com/siderolabs/installer:v1.14.7.
+  # registry.example.org/siderolabs/installer:v1.14.7.
   installerImage: factory.talos.dev/nocloud-installer
-  # installerImage: registry.example.com/siderolabs/installer
+  # installerImage: registry.example.org/siderolabs/installer
 
   # The Image Factory schematic ID, from factory.talos.dev, which sets the
   # system extensions. This is the default, with only qemu-guest-agent, which
@@ -199,10 +200,8 @@ workers:
     memoryMiB: 4096
     diskGB: 10
 
-  # The most workers and the largest worker the form allows. The number of
-  # workers is also limited by the slot size: a /28 has room for 11 nodes,
-  # control plane included.
-  maxReplicas: 10
+  # The largest worker the form allows. The number of workers is limited by
+  # the slot size: a /28 has room for 11 nodes, control plane included.
   maxCores: 16
   maxMemoryMiB: 65536
   maxDiskGB: 500
@@ -229,11 +228,6 @@ dns:
   # cluster, for the Gateway IP its page shows.
   server: true
 
-  # The address the DNS server listens on, UDP and TCP, inside Forge's pod.
-  # When Forge runs in a cluster, your DNS server forwards to the Service in
-  # front of it, whose port is set where Forge is deployed, not here.
-  listen: ":8053"
-
 # Certificates for the default Gateways, from an ACME server with a DNS-01
 # challenge, through any DNS provider cert-manager supports. With dns01 set,
 # the Gateways serve HTTPS, and redirect HTTP to it.
@@ -243,7 +237,16 @@ acme:
   server: https://acme-v02.api.letsencrypt.org/directory
 
   # An email for the ACME account. Optional.
-  # email: you@example.com
+  # email: you@example.org
+
+  # As the Helm chart's values only, never in Forge's own config file, which
+  # refuses them: the secrets dns01 below needs, which the chart passes to
+  # Forge as ACME_DNS01_<KEY>. Either the credentials, and the chart makes
+  # the Secret, or the name of a Secret you made in Forge's namespace, with
+  # the same keys:
+  # credentials:
+  #   API_TOKEN: <token>
+  # existingSecret: forge-acme-dns01
 
   # The DNS-01 solver, as cert-manager's Issuer takes it, see
   # https://cert-manager.io/docs/configuration/acme/dns01/
@@ -281,6 +284,13 @@ netbird:
   # NETBIRD_API_KEY. Off by default: turning it off uninstalls it once no
   # cluster publishes anything through it.
   enabled: false
+
+  # As the Helm chart's values only, never in Forge's own config file, which
+  # refuses them: the token, which the chart passes to Forge as
+  # NETBIRD_API_KEY. Either the token, and the chart makes the Secret, or the
+  # name of a Secret you made in Forge's namespace, with the key api-key:
+  # apiKey: <token>
+  # existingSecret: forge-netbird
 
   # The NetBird management URL. Empty is NetBird Cloud.
   managementURL: https://netbird.example.org

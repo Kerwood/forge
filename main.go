@@ -26,7 +26,9 @@ import (
 func main() {
 	addr := flag.String("listen", ":8080", "address to listen on")
 	configPath := flag.String("config", "", "path to the config file, see config.example.yaml")
-	dnsListen := flag.String("dns-listen", "", "address the DNS server listens on, overrides dns.listen in the config")
+	// Not 5353, which is mDNS, open on most desktops, and not 53, which needs
+	// root.
+	dnsListen := flag.String("dns-listen", ":8053", "address the DNS server listens on, UDP and TCP")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -53,12 +55,6 @@ func run(addr, configPath, dnsListen string) error {
 		fmt.Fprintln(os.Stderr, err)
 		return errors.New("the config isn't valid")
 	}
-	if dnsListen != "" {
-		cfg.DNS.Listen = dnsListen
-	}
-	if os.Getenv("CLOUDFLARE_API_TOKEN") != "" {
-		log.Info("CLOUDFLARE_API_TOKEN is no longer read: rename it " + config.ACMECredentialsPrefix + "API_TOKEN, for acme.dns01, see config.example.yaml")
-	}
 	if err := cfg.ResolveCCMManifest(ctx, http.DefaultClient); err != nil {
 		return err
 	}
@@ -84,8 +80,8 @@ func run(addr, configPath, dnsListen string) error {
 	if cfg.DNSServer() {
 		d := dns.New(cfg.DNS.Zone, k.GatewayIP, log.WithName("dns"))
 		go func() {
-			if err := d.Run(ctx, cfg.DNS.Listen); err != nil {
-				log.Error(err, "the DNS server stopped, names in the zone don't resolve", "zone", cfg.DNS.Zone, "address", cfg.DNS.Listen)
+			if err := d.Run(ctx, dnsListen); err != nil {
+				log.Error(err, "the DNS server stopped, names in the zone don't resolve", "zone", cfg.DNS.Zone, "address", dnsListen)
 			}
 		}()
 	}

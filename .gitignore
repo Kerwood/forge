@@ -10,3 +10,6 @@
 # Other local configs, like config.l2.yaml for testing L2 announcements.
 /config.*.yaml
 !/config.example.yaml
+# The docs' build output and Zensical's cache.
+/docs/site/
+/docs/.cache/

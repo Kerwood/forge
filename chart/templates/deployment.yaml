@@ -40,7 +40,7 @@ spec:
         - name: forge
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["-listen", ":8080", "-config", "/etc/forge/config.yaml"]
+          args: ["-listen", ":8080", "-dns-listen", ":8053", "-config", "/etc/forge/config.yaml"]
           {{- if or .Values.netbird.apiKey .Values.netbird.existingSecret }}
           env:
             - name: NETBIRD_API_KEY
@@ -60,10 +60,10 @@ spec:
               containerPort: 8080
             {{- if include "forge.dnsServer" . }}
             - name: dns-udp
-              containerPort: {{ include "forge.dnsPort" . }}
+              containerPort: 8053
               protocol: UDP
             - name: dns-tcp
-              containerPort: {{ include "forge.dnsPort" . }}
+              containerPort: 8053
               protocol: TCP
             {{- end }}
           readinessProbe:

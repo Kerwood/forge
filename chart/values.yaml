@@ -154,8 +154,8 @@ talos:
   # <installerImage>/<schematic>:<version>, here
   # factory.talos.dev/nocloud-installer/ce4c98...7515:v1.14.7.
   # Point it at a mirror of the Image Factory, or at an image of your own
-  # with schematic set to "": registry.example.com/siderolabs/installer
-  # then becomes registry.example.com/siderolabs/installer:v1.14.7.
+  # with schematic set to "": registry.example.org/siderolabs/installer
+  # then becomes registry.example.org/siderolabs/installer:v1.14.7.
   installerImage: factory.talos.dev/nocloud-installer
 
   # The Image Factory schematic ID, from factory.talos.dev, which sets the
@@ -205,10 +205,8 @@ workers:
     memoryMiB: 4096
     diskGB: 10
 
-  # The most workers and the largest worker the form allows. The number of
-  # workers is also limited by the slot size: a /28 has room for 11 nodes,
-  # control plane included.
-  maxReplicas: 10
+  # The largest worker the form allows. The number of workers is limited by
+  # the slot size: a /28 has room for 11 nodes, control plane included.
   maxCores: 16
   maxMemoryMiB: 65536
   maxDiskGB: 500
@@ -236,10 +234,6 @@ dns:
   # per cluster, for the Gateway IP its page shows.
   server: true
 
-  # The address the DNS server listens on, UDP and TCP, inside the pod. Your
-  # DNS server forwards to the Service in dnsService, not to this.
-  listen: ":8053"
-
 # Certificates for the default Gateways, from an ACME server with a DNS-01
 # challenge, through any DNS provider cert-manager supports. With dns01 set,
 # the Gateways serve HTTPS, and redirect HTTP to it.
@@ -251,14 +245,29 @@ acme:
   # An email for the ACME account. Optional.
   email: ""
 
+  # The secrets dns01 below needs, like a Cloudflare API token. They are kept
+  # in a Kubernetes Secret, not in the ConfigMap with the rest, and Forge
+  # copies them into each cluster as the Secret acme-dns01. Use one of:
+  #
+  #   credentials, and the chart makes the Secret:
+  #     credentials:
+  #       API_TOKEN: <token>
+  #
+  #   existingSecret, the name of a Secret you made, with the same keys:
+  #     kubectl create secret generic forge-acme-dns01 --from-literal=API_TOKEN=<token>
+  #     existingSecret: forge-acme-dns01
+  credentials: {}
+  existingSecret: ""
+
   # The DNS-01 solver, as cert-manager's Issuer takes it, see
   # https://cert-manager.io/docs/configuration/acme/dns01/
   # Without dns01, the Gateways serve HTTP only.
   #
-  # Its secret references must use the Secret name acme-dns01: that is the
-  # Secret Forge puts in each cluster, with the keys of credentials below,
-  # lowercased with dashes: API_TOKEN is the key api-token there. You pick
-  # the key names, the solver's key fields just have to match them.
+  # It doesn't hold the secrets, only where cert-manager finds them: the
+  # Secret acme-dns01, which Forge puts in each cluster with the keys of
+  # credentials above, lowercased with dashes: API_TOKEN is the key api-token
+  # there. You pick the key names, the solver's key fields just have to match
+  # them.
   dns01: {}
   # Cloudflare, with the credential API_TOKEN:
   #   cloudflare:
@@ -275,21 +284,6 @@ acme:
   #     secretAccessKeySecretRef:
   #       name: acme-dns01
   #       key: secret-access-key
-
-  # The secrets dns01 needs, like a Cloudflare API token. They are kept in a
-  # Kubernetes Secret, not in the ConfigMap with the rest. Use one of:
-  #
-  #   credentials, and the chart makes the Secret:
-  #     credentials:
-  #       API_TOKEN: <token>
-  #
-  #   existingSecret, the name of a Secret you made, with the same keys:
-  #     kubectl create secret generic acme-credentials --from-literal=API_TOKEN=<token>
-  #     existingSecret: acme-credentials
-  #
-  # In dns01 above, API_TOKEN is the key api-token.
-  credentials: {}
-  existingSecret: ""
 
 # The NetBird proxy operator, which publishes Services through the NetBird
 # reverse proxy, and OIDC discovery publicly. Without it, OIDC discovery is

@@ -128,18 +128,24 @@ func (s *Server) newCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := s.config.Workers.Default
+	values := map[string]string{
+		"kubernetesVersion":    s.kube.DefaultKubernetesVersion(),
+		"controlPlaneReplicas": "1",
+		"workers":              "2",
+		"workerCores":          strconv.Itoa(d.Cores),
+		"workerMemoryGB":       strconv.Itoa(d.MemoryMiB / 1024),
+		"workerDiskGB":         strconv.Itoa(d.DiskGB),
+	}
+	// OIDC discovery is on by default when it can be, with a DNS zone. Public
+	// through NetBird stays off: it publishes the keys without login.
+	if s.config.DNS.Zone != "" {
+		values["oidcDiscovery"] = "on"
+	}
 	s.render(w, r, views.NewClusterPage(views.FormData{
 		Config:   s.config,
 		Usage:    usage,
 		Versions: s.kube.KubernetesVersions(),
-		Values: map[string]string{
-			"kubernetesVersion":    s.kube.DefaultKubernetesVersion(),
-			"controlPlaneReplicas": "1",
-			"workers":              "2",
-			"workerCores":          strconv.Itoa(d.Cores),
-			"workerMemoryGB":       strconv.Itoa(d.MemoryMiB / 1024),
-			"workerDiskGB":         strconv.Itoa(d.DiskGB),
-		},
+		Values:   values,
 	}))
 }
 

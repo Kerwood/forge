@@ -140,12 +140,12 @@ func ParseForm(cfg config.Config, offered []string, get func(string) string) (Pa
 }
 
 // MaxWorkers is the most workers a cluster can have with the given number of
-// control plane nodes: what fits in a slot, and at most the configured limit.
+// control plane nodes: what fits in its slot.
 func MaxWorkers(cfg config.Config, controlPlaneReplicas int) int {
 	if controlPlaneReplicas < 1 {
 		controlPlaneReplicas = 1
 	}
-	return max(0, min(cfg.Workers.MaxReplicas, MaxNodesPerSlot(cfg)-controlPlaneReplicas))
+	return max(0, MaxNodesPerSlot(cfg)-controlPlaneReplicas)
 }
 
 // Render renders the CAPI resources of a cluster.

@@ -6,5 +6,32 @@ metadata:
   labels:
     {{- include "forge.labels" . | nindent 4 }}
 data:
+  # Forge's config file, from its settings in the values. The secrets in acme
+  # and netbird are left out: they go in a Secret, see secrets.yaml.
   config.yaml: |
-    {{- include "forge.config" . | nindent 4 }}
+    namespace: {{ .Values.namespace | quote }}
+    domain: {{ .Values.domain | quote }}
+    proxmox:
+      {{- toYaml .Values.proxmox | nindent 6 }}
+    nodes:
+      {{- toYaml .Values.nodes | nindent 6 }}
+    loadBalancers:
+      {{- toYaml .Values.loadBalancers | nindent 6 }}
+    talos:
+      {{- toYaml .Values.talos | nindent 6 }}
+    kubernetes:
+      {{- toYaml .Values.kubernetes | nindent 6 }}
+    controlPlane:
+      {{- toYaml .Values.controlPlane | nindent 6 }}
+    workers:
+      {{- toYaml .Values.workers | nindent 6 }}
+    dns:
+      {{- toYaml .Values.dns | nindent 6 }}
+    acme:
+      {{- toYaml (omit .Values.acme "credentials" "existingSecret") | nindent 6 }}
+    netbird:
+      {{- toYaml (omit .Values.netbird "apiKey" "existingSecret") | nindent 6 }}
+    {{- with .Values.charts }}
+    charts:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}

@@ -79,7 +79,7 @@ func dnsSubs(c config.Config) []string {
 	if !c.DNS.Server {
 		return []string{"Forge doesn't answer DNS: each cluster needs a record *.<cluster>." + c.DNS.Zone + " for its Gateway IP, shown on its page."}
 	}
-	return []string{"Forge answers *.<cluster>." + c.DNS.Zone + " on " + c.DNS.Listen + "."}
+	return []string{"Forge answers *.<cluster>." + c.DNS.Zone + "."}
 }
 
 func tlsValue(c config.Config) string {

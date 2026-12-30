@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func TestChartValues(t *testing.T) {
 	if err := yaml.Unmarshal(data, &values); err != nil {
 		t.Fatal(err)
 	}
-	// The chart's own values, forge.chartKeys in chart/templates/_helpers.tpl,
+	// The chart's own values, which chart/templates/configmap.yaml leaves out,
 	// and the secrets, which the chart leaves out of the config file.
 	for _, k := range []string{"image", "imagePullSecrets", "service", "dnsService", "ingress", "httpRoute",
 		"resources", "podAnnotations", "podLabels", "nodeSelector", "tolerations", "affinity"} {
@@ -72,6 +73,25 @@ func TestChartValues(t *testing.T) {
 		gy, _ := yaml.Marshal(g)
 		wy, _ := yaml.Marshal(w)
 		t.Errorf("chart/values.yaml gives other settings than Forge's defaults:\n%s\nwant:\n%s", gy, wy)
+	}
+}
+
+// The chart's ConfigMap writes Forge's config file section by section, so
+// every section of Config must be in it, or the chart drops its values.
+func TestChartConfigMap(t *testing.T) {
+	data, err := os.ReadFile("../../chart/templates/configmap.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct := reflect.TypeFor[Config]()
+	for i := range ct.NumField() {
+		name, _, _ := strings.Cut(ct.Field(i).Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		if !regexp.MustCompile(`(?m)^    ` + name + `:`).Match(data) {
+			t.Errorf("chart/templates/configmap.yaml doesn't write the %s section", name)
+		}
 	}
 }
 
@@ -641,5 +661,34 @@ func TestSortAndPickVersions(t *testing.T) {
 	}
 	if PickVersion(nil, "v1.36") != "" {
 		t.Error("nothing offered, nothing picked")
+	}
+}
+
+func TestMachineValidation(t *testing.T) {
+	cases := map[string]struct{ yaml, want string }{
+		"small control plane": {"controlPlane:\n  memoryMiB: 1024\n", "controlPlane.memoryMiB: 1024 is too small, the least is 2048 MiB"},
+		"no cores":            {"controlPlane:\n  cores: 0\n", "controlPlane.cores: 0 is too small"},
+		"small disk":          {"controlPlane:\n  diskGB: 5\n", "controlPlane.diskGB: 5 is too small, the least is 10 GB"},
+		"default over max":    {"workers:\n  default:\n    cores: 32\n", "workers.default.cores: 32 is more than workers.maxCores, 16"},
+		"memory not whole GB": {"workers:\n  default:\n    memoryMiB: 1536\n", "workers.default.memoryMiB: 1536 must be whole GB"},
+		"max memory too big":  {"workers:\n  maxMemoryMiB: 2048\n", "workers.default.memoryMiB: 4096 is more than workers.maxMemoryMiB, 2048"},
+		"disk over max":       {"workers:\n  maxDiskGB: 8\n", "workers.maxDiskGB: 8 is too small"},
+	}
+	for name, tc := range cases {
+		if _, err := load(t, tc.yaml); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: want %q, got %v", name, tc.want, err)
+		}
+	}
+	// The setting is gone: an old values file stops Forge with its name.
+	if _, err := load(t, "workers:\n  maxReplicas: 10\n"); err == nil || !strings.Contains(err.Error(), "maxReplicas") {
+		t.Errorf("workers.maxReplicas should be an unknown field, got %v", err)
+	}
+}
+
+// dns.listen is gone, the -dns-listen flag sets the address: an old values
+// file stops Forge with its name.
+func TestDNSListenRemoved(t *testing.T) {
+	if _, err := load(t, "dns:\n  listen: \":8053\"\n"); err == nil || !strings.Contains(err.Error(), "listen") {
+		t.Errorf("dns.listen should be an unknown field, got %v", err)
 	}
 }
