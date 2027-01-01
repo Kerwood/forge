@@ -36,6 +36,7 @@ proxmox:
   allowedNodes:
     - pve1
     - pve2
+  sourceNode: pve1
   templateID: 9000
 
 nodes:
@@ -66,8 +67,10 @@ ingress:
 
 NetBird and the Gateways' certificates each need a secret. Skip this step if you use neither.
 
-- **A NetBird token,** with [`netbird.enabled`](values.md#netbird).
-- **The DNS provider's credentials** for the Gateways' certificates, with [`acme.dns01`](values.md#acme).
+- **A NetBird token,** if you turn NetBird on with [`netbird.enabled`](values.md#netbirdenabled).
+  See [Create a NetBird token](requirements.md#create-a-netbird-token).
+- **Your DNS provider's credentials,** if you set [`acme.dns01`](values.md#acmedns01) to give the
+  Gateways certificates.
 
 Either put them in the values, and the chart makes the Secrets, or make the Secrets yourself and
 give their names:
@@ -161,9 +164,7 @@ values. Forge has no login, so put one in front of it, see
 ## 7. Point your DNS at Forge
 
 With a DNS zone, Forge answers DNS for it on the Service `forge-dns`, a NodePort on port `30053` by
-default. Forward the zone to it in your DNS server, see
-[Set up DNS](../how-to/dns.md), and [`dnsService`](values.md#dnsservice) for a
-LoadBalancer IP of its own.
+default. Your own DNS server must forward the zone to it. [Set up DNS](../how-to/dns.md) shows how.
 
 ## Changing the settings
 

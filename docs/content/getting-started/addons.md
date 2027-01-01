@@ -49,8 +49,8 @@ replacement, LoadBalancer IP management, Gateway API, and BGP or L2 announcement
 
 Forge sets, for each cluster:
 
-- **Two LoadBalancer IP pools** from the cluster's pool. The first usable address is kept for the
-  default Gateway, and the rest is for every other LoadBalancer Service.
+- **Its LoadBalancer IPs,** from the cluster's pool. The first usable address is reserved for the
+  default Gateway, and the rest are for every other LoadBalancer Service.
 - **How the IPs are announced,** from [`loadBalancers.announce`](values.md#loadbalancersannounce).
   With BGP, the ASN, peers and timers from [`loadBalancers.bgp`](values.md#bgp). With L2, the
   interface from [`nodes.interface`](values.md#nodesinterface).
@@ -126,11 +126,14 @@ opened, from `ProxyService` resources in the cluster. It is installed in every c
 [`netbird.enabled`](values.md#netbirdenabled), and also publishes OIDC discovery when it is public.
 See [Use the NetBird ProxyService](../how-to/proxyservice.md) to publish an app with it.
 
-Forge sets the NetBird management URL from [`netbird.managementURL`](values.md#netbirdmanagementurl),
-and the cluster's name. The proxy services are named `k8s.<cluster-name>.<namespace>.<name>`, so
-Forge can remove a cluster's services from NetBird when the cluster is deleted, which the operator
-can't do once the cluster is gone. Turning `netbird.enabled` off uninstalls the operator, once no
-cluster publishes anything through it.
+Forge sets, for each cluster:
+
+- **The NetBird management URL,** from [`netbird.managementURL`](values.md#netbirdmanagementurl).
+- **The cluster's name,** which the operator puts in the names of the services it makes in NetBird, as
+  `k8s.<cluster-name>.<namespace>.<name>`. That way, Forge can tell which services belong to a cluster,
+  and removes them from NetBird when the cluster is deleted.
+
+Turning `netbird.enabled` off uninstalls the operator, once no cluster publishes anything through it.
 
 ## Secrets in the clusters
 
@@ -152,8 +155,8 @@ Forge manages the add-ons' versions. Each Forge release ships with the versions 
 every cluster follows them, so upgrading Forge upgrades the add-ons in every cluster. To pin or
 upgrade one, see [`charts`](values.md#charts).
 
-Before applying an add-on, Forge checks that its version is in its chart repository. A version that
-isn't is skipped, and the add-on stays as it is, rather than breaking in every cluster.
+Before updating an add-on, Forge checks that the new version exists in the chart repository. If it
+doesn't, like after a typo, Forge leaves the add-on on the version it has.
 
 !!! warning "Changes reach every cluster"
 

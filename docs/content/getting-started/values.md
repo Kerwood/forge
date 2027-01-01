@@ -12,15 +12,21 @@ once you have [added the chart repository](installation.md#1-add-the-chart-repos
 helm show values kerwood/forge > values.yaml
 ```
 
-Forge reads its settings in three steps:
+You only need the values you want to change, and `proxmox.templateID`, which has no default. Anything
+you leave out keeps the chart's value.
 
-1. **The defaults first,** then the settings on top. A block only needs the settings that differ,
-   like `charts.cilium.version` alone.
-2. **Settings that follow from others** are filled in when they are empty. The source node is the
-   first allowed node, the gateway the node subnet's first address, the BGP peer the gateway, the DNS
-   zone `k8s.<domain>`, and the NetBird proxy domain the `domain`.
-3. **Everything is checked.** Forge lists every problem, then stops. An unknown setting, like a
-   misspelled one, stops it too.
+!!! note "Values to change together"
+
+    The chart fills these in with examples, so they don't follow along when you change the other one.
+
+    | When you change | Also set |
+    | --- | --- |
+    | `proxmox.allowedNodes` | `proxmox.sourceNode`, the node with the Talos template |
+    | `nodes.network` | `nodes.gateway`, your router's address in it |
+    | `domain` | `dns.zone`, like `k8s.<domain>` |
+
+Forge checks its settings when it starts. If something is wrong, like a misspelled setting, it doesn't
+start, and its log lists every problem.
 
 <!-- Makes the blocks in "On this page" collapsible, see javascripts/forge.js. -->
 <div class="forge-toc-collapse" hidden></div>
@@ -750,7 +756,8 @@ cluster is gone.
 
 Default: none
 
-A NetBird service user's token. Forge copies it into each cluster for the operator.
+A NetBird service user's token, see [Create a NetBird token](requirements.md#create-a-netbird-token). Forge copies it into
+each cluster for the operator.
 
 ### `netbird.existingSecret`
 
@@ -856,8 +863,8 @@ charts:
     version: 1.1.2
 ```
 
-The new version reaches every cluster when Forge restarts. Forge first checks that the version is in
-the chart's repository. One that isn't is skipped, and the add-on stays as it is.
+The new version reaches every cluster when Forge restarts. If it doesn't exist in the chart
+repository, Forge leaves the add-on on the version it has.
 
 ## `service`
 

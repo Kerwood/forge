@@ -13,7 +13,7 @@ cluster, and the Cluster API providers do the work. The Proxmox provider clones 
 providers configure them, and the Helm add-on provider installs the add-ons.
 
 Forge keeps nothing of its own. A cluster is its Cluster API resources, with a few `forge/` labels and
-annotations, and a cluster slot is a ConfigMap. Forge can be restarted, upgraded or reinstalled without losing
+annotations. Forge can be restarted, upgraded or reinstalled without losing
 anything, and `kubectl` shows the same as the console.
 
 ## Networking
@@ -100,20 +100,6 @@ certificate and NetBird end to end, on a new cluster or after changing the setti
 removes it again.
 
 ![The Gateway & Proxy test on a cluster's page](../assets/screenshots/gateway-test.webp){ .forge-shot width=2368 height=412 loading=lazy }
-
-## Taken care of
-
-A few things Forge does by itself, so you don't have to:
-
-- **Chart versions are checked.** Before rolling out an add-on, Forge checks that its version is in
-  its chart repository. A version that isn't is skipped, rather than breaking every cluster.
-- **NetBird is cleaned up.** When a cluster is deleted, Forge removes its services from the NetBird
-  reverse proxy, which the operator can't do once the cluster is gone.
-- **The cloud controller manager follows Talos.** Forge finds the newest Talos cloud controller
-  manager release for the Talos version, when it starts.
-- **Settings are checked.** Forge checks all its settings when it starts, and lists every problem at
-  once. It also refuses to start when the settings would break existing clusters, like a different
-  way of announcing the LoadBalancer IPs.
 
 ## Securing the console
 

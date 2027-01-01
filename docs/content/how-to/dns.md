@@ -32,9 +32,10 @@ In the chart, Forge's DNS server is the Service `forge-dns`. By default it is a 
 `30053` of every node in the management cluster, like `192.168.30.5:30053`. Your DNS server must then
 be able to forward to another port than 53, which the ones below can.
 
-To reach Forge's DNS server on port 53, at an IP of its own, make the Service a LoadBalancer. That
-needs something in the management cluster that gives LoadBalancer Services an IP, like Cilium's LB
-IPAM or MetalLB.
+Some DNS servers can't forward a zone to another port. For those, make the Service a LoadBalancer, which
+gives Forge's DNS server an IP of its own, on port 53. That needs something in the management cluster
+that gives LoadBalancer Services an IP, like Cilium's LB IPAM or MetalLB. Setting that up is out of
+scope for this guide.
 
 ```yaml title="values.yaml"
 dnsService:
@@ -99,9 +100,9 @@ dns:
   server: false
 ```
 
-The chart then makes no `forge-dns` Service. Everything else stays the same. The clusters keep their
-names, the Gateways their hostnames, and with `acme.dns01` their certificates, since the DNS-01
-challenge goes through your DNS provider and not through Forge.
+The chart then makes no `forge-dns` Service, and nothing else changes. Each cluster's Gateway still has
+the hostname `*.<cluster-name>.<zone>`. With `acme.dns01`, it also still gets its certificate, since
+Let's Encrypt checks a record at your DNS provider and never asks Forge.
 
 ### A record for each cluster
 

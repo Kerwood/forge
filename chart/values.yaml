@@ -379,52 +379,101 @@ netbird:
 #                     Deployment                     #
 ######################################################
 
+# Forge's image.
 image:
+  # Change it to pull from a mirror or a registry of your own.
   repository: ghcr.io/kerwood/forge
-  # Defaults to the chart's appVersion.
+
+  # The Forge version. Empty is the chart's appVersion, the version the chart
+  # was released with.
   tag: ""
+
+  # IfNotPresent, Always or Never.
   pullPolicy: IfNotPresent
 
+# Secrets for pulling the image from a private registry. They must exist in
+# Forge's namespace.
 imagePullSecrets: []
+#   - name: registry-credentials
 
-# The web console. It has no login: keep it off the internet, or put an
-# authenticating proxy in front of it.
+# The Service in front of the web console. The console has no login: keep it
+# off the internet, or put an authenticating proxy in front of it.
 service:
+  # Keep ClusterIP, and use ingress or httpRoute below to reach the console. A
+  # NodePort or LoadBalancer exposes it without TLS or a login.
   type: ClusterIP
+
+  # The port the Service listens on. ingress and httpRoute follow it.
   port: 80
 
-# Forge's DNS server, for dns.zone: point your DNS server's forwarding for the
-# zone at this Service. Only made when Forge answers DNS: with a zone, and
-# dns.server on.
+# The Service for Forge's DNS server, which answers for dns.zone: forward the
+# zone to it in your own DNS server. Only made when Forge answers DNS, with a
+# zone, and dns.server on.
 dnsService:
-  # NodePort, or LoadBalancer for an address of its own.
+  # NodePort, on every node of the management cluster, or LoadBalancer, for an
+  # IP of its own. LoadBalancer needs something in the management cluster that
+  # hands out the IPs, like Cilium or MetalLB.
   type: NodePort
+
+  # The Service's port, and so the one on its LoadBalancer IP. With NodePort,
+  # your DNS server uses nodePort instead.
   port: 53
-  # For type NodePort. Empty picks a free one.
+
+  # The port on the nodes, with type NodePort. Empty picks a free one, but a
+  # fixed one keeps the address your DNS server forwards to.
   nodePort: 30053
-  # For type LoadBalancer, e.g. to keep the address your DNS server forwards to.
+
+  # The IP to ask for, with type LoadBalancer, so it stays the same if the
+  # Service is made again. Empty takes any.
   loadBalancerIP: ""
+
+  # Annotations on the Service, like the ones MetalLB reads.
   annotations: {}
 
-# An Ingress for the console. A proxy in front of Forge must not buffer
-# responses, or the live updates stall.
+# An Ingress for the console, through an Ingress controller in the management
+# cluster.
+#
+# The console updates live, over a response that stays open. The controller
+# must not buffer responses, or end them after a timeout, or the updates stall.
 ingress:
   enabled: false
+
+  # The Ingress class, like contour, traefik or nginx. Empty is the cluster's
+  # default class.
   className: ""
+
+  # Annotations on the Ingress, for cert-manager or the Ingress controller.
   annotations: {}
+  #   cert-manager.io/cluster-issuer: letsencrypt
+  #   # Contour ends responses after 15 seconds without this.
+  #   projectcontour.io/response-timeout: infinity
+
+  # The console's hostname.
   host: forge.example.org
-  # TLS with this Secret, e.g. one cert-manager makes from an annotation.
+
+  # The Secret with the TLS certificate for host. cert-manager makes it, with
+  # the annotation above. Empty is HTTP only.
   tlsSecret: ""
 
-# A Gateway API HTTPRoute for the console, instead of an Ingress.
+# A Gateway API HTTPRoute for the console, instead of an Ingress, through a
+# Gateway in the management cluster. As with an Ingress, the Gateway must not
+# buffer responses or end them after a timeout.
 httpRoute:
   enabled: false
+
+  # Annotations on the HTTPRoute.
   annotations: {}
+
+  # The console's hostnames.
   hostnames: [forge.example.org]
+
+  # The Gateways the route attaches to. Required when enabled. TLS is set up
+  # on the Gateway.
   parentRefs: []
   #   - name: gateway
   #     namespace: gateway
 
+# The pod's resources. There is no CPU limit, so Forge isn't throttled.
 resources:
   requests:
     cpu: 10m
@@ -432,8 +481,12 @@ resources:
   limits:
     memory: 256Mi
 
+# Extra annotations and labels on the pod.
 podAnnotations: {}
 podLabels: {}
+
+# Which of the management cluster's nodes the pod may run on, as in any pod
+# spec. Forge always runs as a single pod.
 nodeSelector: {}
 tolerations: []
 affinity: {}

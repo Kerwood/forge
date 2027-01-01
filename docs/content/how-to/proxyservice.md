@@ -147,9 +147,12 @@ Then open `https://whoami.example.org`. NetBird asks you to log in, and whoami a
 
 ## Who may connect
 
-**Login.** By default, visitors log in with NetBird's SSO. `sso.groups` limits it to the users in
-those groups. The groups must have users in them. The built-in `All` group holds every peer, but
-no users, so limiting to it lets no one in.
+**Login.** By default, every user in your NetBird account can log in, with NetBird's SSO. `sso.groups`
+limits it to the users in those groups. Don't use the built-in `All` group, since NetBird doesn't let
+you add users to it, so no one can log in through it.
+
+**Peers.** A NetBird peer that reaches the proxy through the tunnel can get in without logging in. With
+`sso.groups`, the peer must be in one of the groups. Without it, any peer in your account gets in.
 
 **Public.** Set `sso.enabled: false` to publish the app without login, to anyone.
 
@@ -164,10 +167,36 @@ spec:
     crowdsec: enforce
 ```
 
+## An app that speaks HTTPS
+
+Some apps only serve HTTPS, often with a certificate they made themselves, like Argo CD. Set
+`protocol: https`, so the proxy speaks HTTPS to the app too, and `skipTlsVerify: true` if its
+certificate isn't trusted.
+
+```yaml title="argocd-proxy.yaml"
+apiVersion: netbird.kerwood.dk/v1alpha1
+kind: ProxyService
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  serviceRef:
+    name: argocd-server # (1)!
+    port: 443
+  domain: argocd.example.org
+  protocol: https
+  skipTlsVerify: true # (2)!
+  sso:
+    groups: [Admins]
+```
+
+1. The Service must be a `LoadBalancer`, like for any other app.
+2. Argo CD's own certificate is self-signed. Leave this out if the proxy trusts the app's certificate.
+
+Visitors still get the proxy's own, trusted certificate on `https://argocd.example.org`.
+
 ## Apps that need more
 
-- **An app that speaks HTTPS** sets `protocol: https`, and `skipTlsVerify: true` if its certificate
-  isn't trusted.
 - **An app that redirects to its own address,** like `http://10.200.1.2/login`, sets
   `rewriteRedirects: true`, so the redirects go to the public domain.
 - **Turning it off for a while,** set `enabled: false`. The service stays in NetBird, switched off.
@@ -180,5 +209,5 @@ See the [operator's README](https://github.com/kerwood/netbird-proxy-operator) f
   every change, and every 5 minutes, so changes made in NetBird's dashboard are undone.
 - **Deleting the ProxyService** deletes the service in NetBird. The `ProxyService` waits until that
   worked, also while NetBird's API is down.
-- **Deleting the cluster** removes its services from NetBird too. Forge does that, since the operator
-  is gone with the cluster.
+- **Deleting the cluster in Forge** removes its services from NetBird too. Forge does that itself, since
+  the operator is gone with the cluster.

@@ -84,7 +84,7 @@ where they are. Forge does that in one of two ways, for all clusters:
 
     [Set up BGP on a MikroTik](../how-to/mikrotik-bgp.md) shows how to set up the router.
 
-=== "L2"
+=== "L2 (simplest)"
 
     A node answers ARP for each LoadBalancer IP, like a VIP, so no BGP router is needed. But an IP
     lives on one node at a time, so all its traffic goes through that node, and it takes up to 15
@@ -108,9 +108,10 @@ Encrypt wildcard certificate. For that, you need:
 
 - **A domain,** like `example.org`, where the clusters get a subdomain, `k8s.example.org` by
   default. Forge answers DNS for that subdomain itself.
-- **A DNS server that forwards the subdomain to Forge.** Any DNS server that can forward a zone to
-  another server and port works, like CoreDNS, Unbound, dnsmasq, Pi-hole or your router. It just has
-  to be the one your machines use, and able to reach Forge.
+- **A local DNS server that forwards the subdomain to Forge.** This is typically the DNS server on your
+  own network that your machines already use, like CoreDNS, Unbound, dnsmasq, Pi-hole or your router.
+  It must be able to forward a zone to Forge, on port `30053` by default, or on port 53 with a
+  [LoadBalancer IP](../how-to/dns.md#forges-dns-server).
 - **A DNS provider cert-manager supports** for the domain, like Cloudflare or Route53, and an API
   token for it. cert-manager proves to Let's Encrypt that you own the domain by creating a TXT
   record there, the DNS-01 challenge, so the clusters don't have to be reachable from the internet.
@@ -128,7 +129,8 @@ See [Set up DNS](../how-to/dns.md).
 With NetBird, you can publish services from the clusters through NetBird's reverse proxy, and make
 each cluster's OIDC issuer public. Forge doesn't set NetBird up, so it needs:
 
-- **A working [NetBird](https://netbird.io) setup** with its reverse proxy, and an API key for it.
+- **A working [NetBird](https://netbird.io) setup** with its reverse proxy.
+- **A NetBird token,** see [Create a NetBird token](#create-a-netbird-token).
 - **A NetBird peer with routes to the LoadBalancer subnet,** so the reverse proxy can reach the
   services it publishes.
 
@@ -140,6 +142,32 @@ each cluster's OIDC issuer public. Forge doesn't set NetBird up, so it needs:
 
 See [Use the NetBird ProxyService](../how-to/proxyservice.md) and
 [Set up workload identity federation](../how-to/workload-identity.md).
+
+### Create a NetBird token
+
+Forge and the NetBird proxy operator use NetBird's API with the token of a service user. The service
+user needs the **Admin** role, since NetBird's smaller roles can't change reverse proxy services.
+
+1. In NetBird's dashboard, open **Users**, then the **Service Users** tab.
+2. Click **Create Service User**, give it a name like `forge`, and pick the **Admin** role.
+3. Open the new service user, and click **Create Access Token**.
+4. Copy the token right away, since NetBird only shows it once.
+
+[Create the secrets](installation.md#3-create-the-secrets) shows how to give Forge the token.
+
+!!! warning "The token is in every cluster"
+
+    Forge copies the token into the `netbird` namespace of every cluster, for the operator. Anyone who
+    can read Secrets there gets admin access to your NetBird account.
+
+!!! note "Replace it before it expires"
+
+    A NetBird token lasts 365 days at most. Once it expires, the operator can't publish or update
+    services, and Forge can't remove a deleted cluster's services from NetBird. To replace it, update
+    `netbird.apiKey` or your Secret, and restart Forge, which copies the new token to every cluster.
+
+See NetBird's docs on [service users and tokens](https://docs.netbird.io/manage/public-api) and
+[user roles](https://docs.netbird.io/manage/team/user-roles).
 
 ## For the console (optional)
 
