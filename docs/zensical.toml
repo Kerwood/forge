@@ -6,6 +6,7 @@
 [project]
 site_name = "Forge"
 site_description = "A web console for creating Talos Kubernetes clusters on Proxmox with Cluster API."
+site_url = "https://kerwood.github.io/forge/"
 site_author = "Patrick Kerwood"
 copyright = "Patrick Kerwood · Powered by a bunch of small penguins."
 
