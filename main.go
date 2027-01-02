@@ -20,6 +20,7 @@ import (
 	"github.com/kerwood/forge/internal/config"
 	"github.com/kerwood/forge/internal/dns"
 	"github.com/kerwood/forge/internal/kube"
+	"github.com/kerwood/forge/internal/version"
 	"github.com/kerwood/forge/internal/web"
 )
 
@@ -48,6 +49,7 @@ func run(addr, configPath, dnsListen string) error {
 	log := ctrl.Log.WithName("forge")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	log.Info("starting Forge", "version", version.String())
 
 	cfg, err := config.Load(configPath)
 	if err != nil {

@@ -70,7 +70,8 @@ Forge and its chart have separate versions: the chart's `appVersion` is the Forg
 installs, and its `version` is the chart's own.
 
 1. Push a tag like `v0.2.0`. The Release workflow tests, pushes `ghcr.io/kerwood/forge:0.2.0` and
-   `latest`, and creates the GitHub release.
+   `latest`, and creates the GitHub release. The build gets the version from the tag, and shows it in the
+   footer and the startup log. Other builds say `development`.
 2. Set `appVersion: "0.2.0"` in `chart/Chart.yaml`, bump the chart's `version`, and push to main. The
    Chart Releaser workflow releases the chart from [helm-charts](https://github.com/kerwood/helm-charts).
 

@@ -20,6 +20,8 @@ const (
 	// The user Forge runs as. Numeric in the image, so Kubernetes can check
 	// runAsNonRoot.
 	runtimeUID = "65532"
+	// The variable a release build sets to its version.
+	versionVar = "github.com/kerwood/forge/internal/version.Version"
 )
 
 // A release tag: v and a version.
@@ -35,9 +37,16 @@ func (m *Forge) Binary(
 	// +defaultPath="/"
 	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml"]
 	source *dagger.Directory,
+	// The version Forge shows, like 1.2.3. Empty is development.
+	// +optional
+	version string,
 ) *dagger.File {
+	ldflags := "-s -w"
+	if version != "" {
+		ldflags += " -X " + versionVar + "=" + version
+	}
 	return dag.Go().BuildBinary(source, dagger.GoBuildBinaryOpts{
-		Ldflags: "-s -w",
+		Ldflags: ldflags,
 		BinName: "forge",
 	})
 }
@@ -49,6 +58,9 @@ func (m *Forge) Image(
 	// +defaultPath="/"
 	// +ignore=[".git", ".dagger", "chart", "bin", ".kube", ".env", "config.yaml", "config.*.yaml", "!config.example.yaml"]
 	source *dagger.Directory,
+	// The version Forge shows, like 1.2.3. Empty is development.
+	// +optional
+	version string,
 ) *dagger.Container {
 	base := dag.Container().
 		From("alpine:latest").
@@ -59,7 +71,7 @@ func (m *Forge) Image(
 		WithLabel("org.opencontainers.image.source", "https://github.com/kerwood/forge").
 		WithLabel("org.opencontainers.image.created", time.Now().UTC().Format(time.RFC3339)).
 		WithRootfs(dag.Directory()).
-		WithFile("/forge", m.Binary(source)).
+		WithFile("/forge", m.Binary(source, version)).
 		WithFile("/etc/passwd", base.File("/etc/passwd")).
 		WithFile("/etc/group", base.File("/etc/group")).
 		WithFile("/etc/ssl/certs/ca-certificates.crt", base.File("/etc/ssl/certs/ca-certificates.crt")).
@@ -208,7 +220,7 @@ func (m *Forge) Publish(
 	if len(tags) == 0 {
 		return nil, fmt.Errorf("no tags to publish")
 	}
-	image := m.Image(source).WithRegistryAuth("ghcr.io", ghUser, ghAuthToken)
+	image := m.Image(source, "").WithRegistryAuth("ghcr.io", ghUser, ghAuthToken)
 	var refs []string
 	for _, tag := range tags {
 		ref, err := image.Publish(ctx, imageRepo+":"+tag)
@@ -247,7 +259,7 @@ func (m *Forge) Release(
 		return "", err
 	}
 
-	image := m.Image(source).
+	image := m.Image(source, version).
 		WithLabel("org.opencontainers.image.version", version).
 		WithRegistryAuth("ghcr.io", ghUser, ghAuthToken)
 	var refs []string

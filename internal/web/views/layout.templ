@@ -4,6 +4,7 @@ import (
 	"github.com/kerwood/forge/components"
 	"github.com/kerwood/forge/components/button"
 	"github.com/kerwood/forge/components/icon"
+	"github.com/kerwood/forge/internal/version"
 )
 
 templ Layout(title string) {
@@ -53,8 +54,13 @@ templ Layout(title string) {
 				{ children... }
 			</main>
 			<footer class="border-t border-border">
-				<div class="mx-auto max-w-7xl px-6 py-4 text-xs text-muted-foreground">
-					{ "Patrick Kerwood @ Powered by a bunch of small penguins." }
+				<div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-6 py-4 text-xs text-muted-foreground">
+					<span>{ "Patrick Kerwood @ Powered by a bunch of small penguins." }</span>
+					if url := version.ReleaseURL(); url != "" {
+						<a href={ templ.SafeURL(url) } target="_blank" rel="noopener" class="whitespace-nowrap hover:text-foreground">{ version.String() }</a>
+					} else {
+						<span class="whitespace-nowrap">{ version.String() }</span>
+					}
 				</div>
 			</footer>
 		</body>
