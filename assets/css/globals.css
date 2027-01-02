@@ -132,6 +132,11 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Room for the scrollbar on every page, so the header doesn't move between
+     pages with and without one. */
+  html {
+    scrollbar-gutter: stable;
+  }
   body {
     @apply bg-background text-foreground font-sans antialiased;
   }
