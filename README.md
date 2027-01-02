@@ -17,7 +17,7 @@
 Forge is a small, opinionated web console for creating Talos Kubernetes clusters on Proxmox with Cluster
 API, made for homelabs. Pick a name, a version and a size, and Forge takes care of the rest.
 
-![A cluster in Forge, with its control plane, workers, API, Cilium and default Gateway, and its machines](assets/screenshot.webp)
+![A cluster in Forge, with its control plane, workers, API, Cilium and default Gateway, its machines and its add-ons](assets/screenshot.webp)
 
 ## Install
 

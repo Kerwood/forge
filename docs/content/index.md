@@ -21,4 +21,4 @@ Pick a name, a version and a size, and Forge takes care of the rest.
 
 </div>
 
-![A cluster in Forge, with its control plane, workers, API, Cilium and default Gateway, and its machines](assets/screenshots/cluster.webp){ .forge-shot width=2560 height=1831 }
+![A cluster in Forge, with its control plane, workers, API, Cilium and default Gateway, its machines and its add-ons](assets/screenshots/cluster.webp){ .forge-shot width=2560 height=2280 }
